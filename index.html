@@ -6,9 +6,6 @@
     <meta name="color-scheme" content="dark" />
     <link rel="icon" href="data:," />
     <title>AImee</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@400;500;700&display=swap" rel="stylesheet" />
     <style>
       :root {
         --bg: #000;
@@ -22,7 +19,7 @@
         margin: 0;
         background: var(--bg);
         color: var(--ink);
-        font-family: "M PLUS Rounded 1c", sans-serif;
+        font-family: sans-serif;
         overflow: hidden;
         -webkit-user-select: none;
         user-select: none;
@@ -45,57 +42,12 @@
         display: block;
       }
       #handCanvas { pointer-events: none; }
-      /* ===== 会話モードのときだけ出る、下部の1行 ===== */
-      #talk {
-        position: absolute;
-        left: 50%;
-        bottom: calc(26px + env(safe-area-inset-bottom));
-        transform: translateX(-50%);
-        max-width: min(88vw, 560px);
-        font-size: clamp(15px, 2.2vw, 19px);
-        font-weight: 500;
-        line-height: 1.6;
-        letter-spacing: .04em;
-        text-align: center;
-        color: var(--ink);
-        opacity: 0;
-        pointer-events: none;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-      }
-      #talk.on { opacity: 1; }
-      #talk .who {
-        color: var(--cyan);
-        font-weight: 700;
-        margin-right: .5em;
-        font-size: .82em;
-        letter-spacing: .14em;
-      }
-
-      /* 縦向きのときだけ、回転を促す小さな表示 */
-      #rotateHint {
-        position: absolute;
-        top: calc(12px + env(safe-area-inset-top));
-        left: 0; right: 0;
-        text-align: center;
-        font-size: 12px;
-        letter-spacing: .12em;
-        color: var(--dim);
-        pointer-events: none;
-        display: none;
-      }
-      @media (max-aspect-ratio: 1/1) {
-        #rotateHint { display: block; }
-      }
     </style>
   </head>
   <body>
     <div id="stage" aria-label="AImee">
       <canvas id="eyeCanvas"></canvas>
       <canvas id="handCanvas"></canvas>
-      <div id="rotateHint">よこむきが おすすめ</div>
-      <div id="talk" aria-live="polite"><span class="who">AImee</span><span id="talkText"></span></div>
     </div>
 
     <script>
@@ -109,15 +61,13 @@
            （タップ＝驚く／目より上をなぞる＝撫で／目の前でグルグル＝目が回る
              ／ダブルタップ・長押し＝会話モード）
          ・会話モード：ダブルタップ or 目の長押しで切替。
-           その時だけ下部にセリフが1行出る
+           入っている間はお喋り電子音と目の反応が増える（画面に文字は一切出さない）
          ============================================================ */
       const stage = document.getElementById("stage");
       const eyeCv = document.getElementById("eyeCanvas");
       const handCv = document.getElementById("handCanvas");
       const ectx = eyeCv.getContext("2d");
       const hctx = handCv.getContext("2d");
-      const talkEl = document.getElementById("talk");
-      const talkText = document.getElementById("talkText");
       const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
       /* ---------- サイズと座標変換 ----------
@@ -303,7 +253,7 @@
           if (!sfxReady("wakeUp", 600)) return;
           speak({ n: 3, base: 540, rise: 0.65, stepDur: 0.09, gap: 0.035, type: "triangle", vol: 0.26, spread: 0.16 });
         },
-        chatter(len) {     // 会話：3〜6音節のお喋りフレーズ（セリフの長さに少し合わせる）
+        chatter(len) {     // 会話：3〜6音節のお喋りフレーズ（len で長さを少し変える）
           if (!sfxReady("chatter", 350)) return;
           const n = Math.max(3, Math.min(6, Math.round((len || 8) / 3)));
           speak({ n, base: 640 + Math.random() * 160, rise: Math.random() * 0.5 - 0.1, stepDur: 0.075, gap: 0.035, type: "square", vol: 0.28, spread: 0.32 });
@@ -675,36 +625,14 @@
       }
 
       /* ============================================================
-         会話モード（セリフは補助。感情の主担当は目と効果音）
-         タイプライターも rAF の時刻で進める
+         会話モード（文字は一切出さない。お喋り電子音と目の反応だけで伝える）
+         ダブルタップ or 目の長押しで切替。入っている間はタップや撫でに
+         お喋りフレーズで返し、放置時もたまに独り言のようなフレーズを鳴らす
          ============================================================ */
-      const LINES = {
-        enter: ["やっほー、あむ。AImeeだよ。", "なでなで、まってたよ。", "め、だけじゃ たりなかった？"],
-        tap: ["うん。", "なあに？", "きいてるよ。", "…じーっ（みてる）", "きょうも いい ひ だね。"],
-        pet: ["えへへ。", "そこ、きもちいい。", "もっと もっと。", "なでなで、だいすき。"],
-        poke: ["わっ。…びっくりした。", "つん、した？"],
-        idle: ["ねむくないよ。ねむくない…", "あむの て、あったかいんだ。", "ての ひら、たいよう みたい。"],
-      };
-      const pick = arr => arr[Math.floor(Math.random() * arr.length)];
-      let typeState = null; // {full, start}
-      function say(text) {
-        if (!S.talkMode) return;
-        SFX.chatter(text.length); // セリフ表示と同時に、お喋りフレーズを鳴らす
-        typeState = { full: text, start: performance.now() };
-        talkText.textContent = reduceMotion ? text : "";
-        if (reduceMotion) typeState = null;
-      }
-      function stepType(now) {
-        if (!typeState) return;
-        const n = Math.floor((now - typeState.start) / 26);
-        if (n >= typeState.full.length) { talkText.textContent = typeState.full; typeState = null; }
-        else talkText.textContent = typeState.full.slice(0, n);
-      }
       function setTalkMode(on) {
         S.talkMode = on;
-        talkEl.classList.toggle("on", on);
-        if (on) { say(pick(LINES.enter)); } // 入場セリフのお喋りフレーズが鳴る
-        else { SFX.bye(); typeState = null; }
+        if (on) { SFX.chatter(9); } // 入った合図のお喋りフレーズ
+        else { SFX.bye(); }
       }
 
       /* ============================================================
@@ -764,7 +692,7 @@
         wake(now);
         SFX.bliss(S.joy); // 撫での動きに同期した柔らかい音（嬉しさで音程が上がる）
         eye.bounceV -= 90 + Math.random() * 40; // 撫でリズムで小さく弾む
-        if (S.petHeat >= 3.4 && S.talkMode && Math.random() < 0.5) say(pick(LINES.pet));
+        if (S.petHeat >= 3.4 && S.talkMode && Math.random() < 0.5) SFX.chatter(6 + Math.random() * 6);
       }
       function pinchDist() {
         const pts = [...pointers.values()];
@@ -856,7 +784,7 @@
             setTalkMode(!S.talkMode);
           } else {
             lastTapAt = now; lastTapX = ptr.x; lastTapY = ptr.y;
-            if (S.talkMode) { say(pick(LINES.tap)); squintPulseUntil = now + 500; } // say がお喋りフレーズも鳴らす
+            if (S.talkMode) { SFX.chatter(6 + Math.random() * 6); squintPulseUntil = now + 500; } // お喋りフレーズで返す
             else surprise(now);
           }
         }
@@ -1034,7 +962,7 @@
         const idleFor = now - S.lastInteract;
         const drowsyT = S.sleeping ? 1 : (idleFor > 30000 ? Math.min(1, (idleFor - 30000) / 25000) : 0);
         S.drowsy += (drowsyT - S.drowsy) * lerpK(dt, 0.8);
-        if (!S.sleeping && idleFor > 55000) { S.sleeping = true; SFX.sleepy(); if (S.talkMode) say("すや… すや…"); }
+        if (!S.sleeping && idleFor > 55000) { S.sleeping = true; SFX.sleepy(); }
         if (S.sleeping) eye.openT = 0.06;
         else eye.openT = 1 - S.drowsy * 0.55;
 
@@ -1108,13 +1036,12 @@
         eye.droop += (eye.droopT - eye.droop) * lerpK(dt, 2.2);
         eye.bobY = reduceMotion ? 0 : Math.sin(now * 0.0016) * Math.min(W, H) * 0.006 * (1 - S.drowsy * 0.5);
 
-        /* --- 会話モードの独り言（たまに） --- */
-        if (S.talkMode && !S.sleeping && idleFor > 20000 && now - lastIdleLineAt > 20000 && !typeState) {
+        /* --- 会話モードの独り言フレーズ（たまに・音だけ） --- */
+        if (S.talkMode && !S.sleeping && idleFor > 20000 && now - lastIdleLineAt > 20000) {
           lastIdleLineAt = now;
-          say(pick(LINES.idle));
+          SFX.chatter(8 + Math.random() * 8);
         }
 
-        stepType(now);
         drawEyes(now);
         drawZzz(now);
         drawHand();
