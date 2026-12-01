@@ -106,7 +106,8 @@
          ・感情は「目の動き（60fps / rAF補間）」＋「R2-D2風の電子音フレーズ」で伝える
            （単音ではなく、音節っぽい電子音の連なりで「喋ってる」ように聞かせる）
          ・コミュニケーションは画面への直接タッチのみ
-           （タップ＝驚く／なぞる＝撫で／ダブルタップ・長押し＝会話モード）
+           （タップ＝驚く／目より上をなぞる＝撫で／目の前でグルグル＝目が回る
+             ／ダブルタップ・長押し＝会話モード）
          ・会話モード：ダブルタップ or 目の長押しで切替。
            その時だけ下部にセリフが1行出る
          ============================================================ */
@@ -357,6 +358,31 @@
             S.talkUntil = Math.max(S.talkUntil, performance.now() + 300);
           } catch (e) { /* 音が出なくても目の弾みは止めない */ }
         },
+        dizzy() {          // 目が回る：高→低へ落ちていくホイッスルっぽい音（途中で一度うねる）
+          if (!sfxReady("dizzy", 1200)) return;
+          if (!ensureAudio()) return;
+          try {
+            const t0 = actx.currentTime + 0.02;
+            const dur = 1.5;
+            const o = actx.createOscillator();
+            const g = actx.createGain();
+            const flt = actx.createBiquadFilter();
+            flt.type = "lowpass"; flt.frequency.value = 2400; flt.Q.value = 0.8;
+            o.type = "sine";
+            o.frequency.setValueAtTime(1350, t0);
+            o.frequency.exponentialRampToValueAtTime(880, t0 + 0.35);
+            o.frequency.exponentialRampToValueAtTime(1180, t0 + 0.60);
+            o.frequency.exponentialRampToValueAtTime(620, t0 + 0.95);
+            o.frequency.exponentialRampToValueAtTime(300, t0 + dur);
+            g.gain.setValueAtTime(0, t0);
+            g.gain.linearRampToValueAtTime(0.26, t0 + 0.03);
+            g.gain.setValueAtTime(0.26, t0 + dur * 0.6);
+            g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+            o.connect(flt); flt.connect(g); g.connect(master);
+            o.start(t0); o.stop(t0 + dur + 0.05);
+            S.talkUntil = Math.max(S.talkUntil, performance.now() + 500);
+          } catch (e) { /* 音が出なくても渦巻き表示は止めない */ }
+        },
       };
 
       /* ============================================================
@@ -374,6 +400,7 @@
         round: 0, roundT: 0,         // 驚き：円に近い形への移行 0..1
         heart: 0, heartT: 0,         // ハート型マスクへの移行 0..1
         ouch: 0, ouchT: 0,           // >< ギュッと閉じへの移行 0..1
+        dizzy: 0, dizzyT: 0,         // 目が回る（渦巻きマスク）への移行 0..1
         droop: 0.9, droopT: 0.9,     // 垂れ目（眠気・寂しさ）0..1（起動直後は睡眠中なので垂れた状態から）
         winkSide: 0,                 // ウインク中の目（-1 左 / 1 右 / 0 なし）
       };
@@ -400,6 +427,10 @@
         talkEnv: 0,                  // お喋り中エンベロープ 0..1（補間）
         heartUntil: 0,               // ハート型マスクの表示期限
         ouchUntil: 0,                // >< 表示の期限
+        dizzyUntil: 0,               // 目が回っている期限
+        dizzyDir: 1,                 // 渦の回転方向（指を回した方向に合わせる）
+        wasDizzy: false,             // 目が回っていたか（回復時の瞬き用）
+        eyeRubUntil: 0,              // 目の上をこすられている間（控えめな細目用）
         lonelyAt: 0,                 // 寂しげフレーズの最終再生時刻
         winkAt: performance.now() + 5000, // 次の自発ウインク
         winkStart: -1,               // ウインク開始時刻
@@ -478,11 +509,17 @@
         ew *= (1 - pinchSq * 0.55);
         eh *= (1 + pinchSq * 0.28);
         const gapEff = g.gap * (1 - pinchSq * 0.42);
-        const ox = eye.gx * g.ew * 0.55;
-        const oy = eye.gy * g.eh * 0.22 + eye.bobY + eye.bounce + talkBob + droop * g.eh * 0.045;
+        let ox = eye.gx * g.ew * 0.55;
+        let oy = eye.gy * g.eh * 0.22 + eye.bobY + eye.bounce + talkBob + droop * g.eh * 0.045;
+        // 目が回っている間は、体全体が小さくフラフラ揺れる
+        if (eye.dizzy > 0.001) {
+          ox += Math.sin(now * 0.0053) * g.ew * 0.20 * eye.dizzy;
+          oy += Math.cos(now * 0.0061) * g.eh * 0.045 * eye.dizzy;
+        }
         // 嬉しさが上がると、通常の細目から ∩ 型の嬉しい閉じ目へ移行する度合い
         const joyArc = Math.pow(Math.max(0, Math.min(1, (S.joy - 0.30) / 0.70)), 1.25);
-        const cosT = Math.cos(eye.tilt), sinT = Math.sin(eye.tilt);
+        const tiltNow = eye.tilt + (eye.dizzy > 0.001 ? Math.sin(now * 0.0044) * 0.07 * eye.dizzy : 0);
+        const cosT = Math.cos(tiltNow), sinT = Math.sin(tiltNow);
 
         /* --- LEDドットマトリクス描画 ---
            画面に固定した細かいドット格子のうち、pill型マスクの内側にある
@@ -569,6 +606,21 @@
                 const thO = Math.max(4.5, g.eh * 0.11);
                 const dOuch = Math.min(dSeg(tx, ty1, vx, vy), dSeg(tx, ty2, vx, vy)) - thO / 2;
                 d = d * (1 - eye.ouch) + dOuch * eye.ouch;
+              }
+              if (eye.dizzy > 0.001) {
+                // 目が回る：ドットで描く渦巻き（@型）。アルキメデス螺旋の帯を
+                // pill の内側と交差させ、時間で回転させる（方向は指の回転に合わせる）
+                const dxS = rx - cxp, dyS = ry - cyp;
+                const rr = Math.hypot(dxS, dyS);
+                const pitch = Math.max(10, g.ew * 0.34); // 渦の腕どうしの間隔
+                const thS = Math.atan2(dyS, dxS) + now * 0.0042 * (S.dizzyDir || 1);
+                let frac = rr / pitch - thS / (Math.PI * 2);
+                frac -= Math.floor(frac);
+                if (frac > 0.5) frac -= 1;               // 最寄りの腕までのずれ -0.5..0.5
+                let dSpiral = Math.abs(frac) * pitch - pitch * 0.20;
+                if (rr < pitch * 0.3) dSpiral = Math.min(dSpiral, rr - pitch * 0.3); // 中心は芯として点灯
+                const dDiz = Math.max(dSpiral, d);
+                d = d * (1 - eye.dizzy) + dDiz * eye.dizzy;
               }
               // 境界付近だけわずかに減光して、マスクの動きを滑らかに見せる
               const a = 0.5 - d / (dotR * 1.8);
@@ -680,6 +732,7 @@
       let lastTapAt = 0, lastTapX = 0, lastTapY = 0;
       let petTravel = 0, petLastX = null, petLastY = null, stroking = false;
       let lastPetAt = 0, squintPulseUntil = 0;
+      let spinAngle = 0, spinLastAng = null; // グルグル検出：目の中心から見た指の角度の累積（符号付き）
 
       function wake(now) {
         S.lastInteract = now;
@@ -696,6 +749,13 @@
         const pad = g.eh * (padScale || 0.55);
         return x > g.cx - g.gap - g.ew - pad && x < g.cx + g.gap + g.ew + pad &&
                y > g.cy - g.eh / 2 - pad && y < g.cy + g.eh / 2 + pad;
+      }
+      function inHeadZone(x, y) {
+        // 撫でが効く場所：目の上端より上（頭をなでる位置）だけ
+        const g = eyeGeom();
+        const top = g.cy - g.eh / 2;
+        return x > g.cx - g.gap - g.ew * 1.5 && x < g.cx + g.gap + g.ew * 1.5 &&
+               y < top + g.eh * 0.10 && y > top - g.eh * 2.0;
       }
       // 撫で1ストローク分の移動で反応（タッチのみ）
       function petStroke(now, heatGain) {
@@ -860,20 +920,50 @@
           setTalkMode(!S.talkMode);
         }
 
-        /* --- 撫で判定：タッチ --- */
+        /* --- 撫で判定：タッチ ---
+           撫でが効くのは「目より上」（頭の位置）だけ。目の上をこすっても
+           嬉しさは上がらず、指を追って少し細める程度に留める */
         if (!gestureHadTwo && ptr.down && petLastX !== null) {
           const dxF = ptr.x - petLastX, dyF = ptr.y - petLastY;
           const d = Math.hypot(dxF, dyF);
-          if (d < 90 && inEyeZone(ptr.x, ptr.y, 0.9)) {
+          if (d < 90 && inHeadZone(ptr.x, ptr.y)) {
             petTravel += d;
             if (dt > 0) { // 撫での速さ・横方向の動き（嬉しさと傾きに使う）
               S.petSpeed += (d / dt - S.petSpeed) * 0.25;
               S.petVelX += (dxF / dt - S.petVelX) * 0.25;
             }
             if (petTravel > Math.max(56, W * 0.07)) { petTravel = 0; stroking = true; petStroke(now, 1.5); }
+          } else if (d > 2 && inEyeZone(ptr.x, ptr.y, 0.9)) {
+            S.eyeRubUntil = now + 350; // 目の上をこすられている（控えめな細目だけ）
           }
           petLastX = ptr.x; petLastY = ptr.y;
         }
+
+        /* --- グルグル検出：目の前で指を円を描くように回し続けると目が回る ---
+           目の中心から見た指の角度の累積（符号付き）で判定し、約2周で発動する。
+           往復のこすり動きでは符号が打ち消し合うので誤発動しない。
+           回している最中の視線は、通常の「指を見る」追従で自然にぐるぐる回る */
+        if (!gestureHadTwo && ptr.down && now >= S.dizzyUntil && inEyeZone(ptr.x, ptr.y, 0.85)) {
+          const gg = eyeGeom();
+          const dxC = ptr.x - gg.cx, dyC = ptr.y - gg.cy;
+          if (Math.hypot(dxC, dyC) > gg.ew * 0.45) { // 中心に近すぎると角度が暴れるので除外
+            const ang = Math.atan2(dyC, dxC);
+            if (spinLastAng !== null) {
+              let da = ang - spinLastAng;
+              while (da > Math.PI) da -= Math.PI * 2;
+              while (da < -Math.PI) da += Math.PI * 2;
+              spinAngle += da;
+              if (Math.abs(spinAngle) >= Math.PI * 4) { // 2周以上回した
+                S.dizzyUntil = now + 3200;
+                S.dizzyDir = spinAngle > 0 ? 1 : -1;
+                SFX.dizzy();
+                wake(now);
+                spinAngle = 0;
+              }
+            }
+            spinLastAng = ang;
+          }
+        } else { spinAngle = 0; spinLastAng = null; }
         S.petHeat = Math.max(0, S.petHeat - dt * 1.1);
         if (!ptr.down) stroking = false;
 
@@ -920,12 +1010,19 @@
         if (now < squintPulseUntil) eye.squintT = 0.7;
         else if (now - lastPetAt < 800) eye.squintT = 1;
         else eye.squintT = S.petHeat > 1.2 ? 0.55 : 0;
+        if (now < S.eyeRubUntil) eye.squintT = Math.max(eye.squintT, 0.35); // 目の上をこすられた時の控えめな細目
 
         /* --- 表情の寿命 --- */
         if (S.expr === "surprise" && now > S.exprUntil) { S.expr = "normal"; eye.wideT = 1; }
         eye.roundT = S.expr === "surprise" ? 1 : 0;      // 驚きは円く見開く
         eye.heartT = now < S.heartUntil ? 1 : 0;
         eye.ouchT = now < S.ouchUntil ? 1 : 0;
+        // 目が回る：期限内は渦巻き表示。回復した瞬間にぱちっと瞬きする
+        eye.dizzyT = now < S.dizzyUntil ? 1 : 0;
+        if (S.wasDizzy && now >= S.dizzyUntil && S.blinkStart < 0 && !S.sleeping) {
+          S.blinkStart = now; S.blinkDur = 340; S.blinkAt = now + 2800;
+        }
+        S.wasDizzy = now < S.dizzyUntil;
         // 垂れ目：眠気でとろーんと垂れ、眠くなる前の放置では寂しげに少し垂れる
         const idleMs = now - S.lastInteract;
         const lonely = (!S.sleeping && idleMs > 12000 && S.drowsy < 0.25)
@@ -977,6 +1074,9 @@
         } else if (S.glance) { // 撫で終わり、指のあった方を一度見る
           eye.gxT = Math.max(-1, Math.min(1, (S.glance.x / W - 0.5) * 2.2));
           eye.gyT = Math.max(-1, Math.min(1, (S.glance.y / H - 0.5) * 2.2));
+        } else if (stroking) { // 頭を撫でられている間は、手の方（上）を気持ちよさそうに見る
+          eye.gxT = Math.max(-1, Math.min(1, (ptr.x / W - 0.5) * 2.2));
+          eye.gyT = Math.min(-0.35, Math.max(-1, Math.min(1, (ptr.y / H - 0.5) * 2.2)));
         } else if (ptr.hover) {
           eye.gxT = Math.max(-1, Math.min(1, (ptr.x / W - 0.5) * 2.2));
           eye.gyT = Math.max(-1, Math.min(1, (ptr.y / H - 0.5) * 2.2));
@@ -1004,6 +1104,7 @@
         eye.round += (eye.roundT - eye.round) * lerpK(dt, 13);
         eye.heart += (eye.heartT - eye.heart) * lerpK(dt, 9);
         eye.ouch += (eye.ouchT - eye.ouch) * lerpK(dt, 16);
+        eye.dizzy += (eye.dizzyT - eye.dizzy) * lerpK(dt, 5);
         eye.droop += (eye.droopT - eye.droop) * lerpK(dt, 2.2);
         eye.bobY = reduceMotion ? 0 : Math.sin(now * 0.0016) * Math.min(W, H) * 0.006 * (1 - S.drowsy * 0.5);
 
