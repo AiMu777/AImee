@@ -95,8 +95,14 @@
            ユーザーが自由に触り始めたら邪魔をせず終了する。卵を放置すると
            ゴーストがさする実演でヒントを出す。各ジェスチャーの発見済みは
            localStorage に記録し、未発見のものだけアイドル時にたまに短い
-           お手本ヒントを出す。旧来の保存ユーザーは全て発見済み扱いで、
-           チュートリアルもヒントも出さない
+           お手本ヒントを出す。移行マーカー discResetV2 が無い保存は、
+           disc の有無・内容にかかわらず発見フラグだけを一度だけ全て
+           未発見にリセットしてマーカーを書く（チュートリアル初版を
+           開いた保存には disc=全て true が書き込まれており、「disc が
+           無い保存だけ未発見」ではその層に二度とゴーストが出ないため）。
+           リセット対象は発見フラグのみで、育成・色・成長・孵化状態は
+           保持する。チュートリアルは孵化時の1回だけのままで、既存
+           ユーザーへはアイドル時のヒントとしてゴーストが再び出る
          ============================================================ */
       const stage = document.getElementById("stage");
       const eyeCv = document.getElementById("eyeCanvas");
@@ -574,6 +580,8 @@
         hatchingUntil: 0,            // 孵化演出の期限
         // --- お手本チュートリアル／発見フラグ ---
         disc: null,                  // ジェスチャー発見フラグ {pet, feed, pinch, spin, dtap, long}（loadGrowth で初期化）
+        discResetV2: false,          // 移行マーカー：true なら discResetV2 移行は適用済み（二度目のリセットをしない）
+        discResetPendingSave: false, // 今回の読み込みでリセットしたので、読み込み直後にマーカーを即保存する必要がある
         lastTouchAt: performance.now(), // 最後にユーザーが触れた時刻（卵ヒントの放置判定）
         hintAt: 0,                   // 次にお手本ヒントを出してよい時刻
         eggHintAt: 0,                // 卵ヒントを最後に出した時刻（0 = まだ）
@@ -694,6 +702,7 @@
             loneliness: S.loneliness, lastSeen: Date.now(),
             hatched: S.hatched, hatchProgress: S.hatchProgress, colorId: S.colorId,
             disc: S.disc,
+            discResetV2: true, // この版以降の保存には常に移行マーカーを書く
           }));
         } catch (e) { /* 保存できない環境でも遊びは続ける */ }
       }
@@ -701,20 +710,35 @@
         try {
           const raw = localStorage.getItem(SAVE_KEY);
           if (!raw) {
-            // 保存データがない初回：卵から始める（ジェスチャーは全て未発見）
+            // 保存データがない初回：卵から始める（ジェスチャーは全て未発見）。
+            // 移行は不要なのでマーカー適用済みにしておく（初回保存で書かれる）
             S.hatched = false; S.hatchProgress = 0; S.colorId = -1; S.legacyColor = false;
             S.disc = { pet: false, feed: false, pinch: false, spin: false, dtap: false, long: false };
+            S.discResetV2 = true;
             return;
           }
           const d = JSON.parse(raw);
           if (!d) return;
-          // 発見フラグの復元：この機能より前の保存には disc が無い。
-          // その場合は「すでに使いこなしている」扱いにして全て発見済みにし、
-          // チュートリアルもヒントも出さない
-          if (d.disc && typeof d.disc === "object") {
-            S.disc = { pet: !!d.disc.pet, feed: !!d.disc.feed, pinch: !!d.disc.pinch, spin: !!d.disc.spin, dtap: !!d.disc.dtap, long: !!d.disc.long };
+          // 発見フラグの移行（discResetV2）：
+          // チュートリアル初版を一度でも開いた保存には disc={全て true} が
+          // 既に書き込まれているため、「disc が無い保存だけ未発見扱い」では
+          // その層（報告者本人を含む）にゴーストが二度と出ない。
+          // そこで、マーカー discResetV2 が無い保存は、disc の有無・内容に
+          // かかわらず発見フラグだけを一度だけ全て未発見にリセットし、
+          // マーカーを立てる。リセットはこの分岐だけで、育成データ・色・
+          // 成長段階・孵化状態には一切触れない。マーカーのある保存は
+          // disc をそのまま復元する（ユーザーが実際に発見した分を守る）
+          if (d.discResetV2) {
+            S.discResetV2 = true;
+            if (d.disc && typeof d.disc === "object") {
+              S.disc = { pet: !!d.disc.pet, feed: !!d.disc.feed, pinch: !!d.disc.pinch, spin: !!d.disc.spin, dtap: !!d.disc.dtap, long: !!d.disc.long };
+            } else {
+              S.disc = { pet: false, feed: false, pinch: false, spin: false, dtap: false, long: false };
+            }
           } else {
-            S.disc = { pet: true, feed: true, pinch: true, spin: true, dtap: true, long: true };
+            S.disc = { pet: false, feed: false, pinch: false, spin: false, dtap: false, long: false };
+            S.discResetV2 = true;
+            S.discResetPendingSave = true; // 育成まわりを復元し終えた直後に即保存してマーカーを永続化する
           }
           // 卵まわりの復元：この機能より前の保存には hatched / colorId が無い。
           // その場合は「もう生まれている・色は従来のシアン系のまま」として扱う
@@ -742,7 +766,11 @@
         } catch (e) {}
       }
       loadGrowth();
-      if (!S.disc) S.disc = { pet: true, feed: true, pinch: true, spin: true, dtap: true, long: true }; // 復元できなかった場合の安全側（ヒントを出さない）
+      if (!S.disc) { S.disc = { pet: false, feed: false, pinch: false, spin: false, dtap: false, long: false }; S.discResetV2 = true; } // 復元できなかった場合も未発見扱い（お手本ヒントが出る側に倒す）
+      // discResetV2 移行でリセットした場合は、定期保存（15秒周期）を待たずに
+      // ここで即保存する。すぐ閉じられてもマーカーが残り、リセットが
+      // 「一度だけ」で終わることを保証する（保存内容は復元済みの育成状態そのまま）
+      if (S.discResetPendingSave) { S.discResetPendingSave = false; saveGrowth(); }
       S.hintAt = performance.now() + 30000; // お手本ヒントは開いてしばらくしてから
       function addBond(amount, now) {
         if (S.stage >= 3) { S.bond += amount; return; }
