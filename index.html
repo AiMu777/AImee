@@ -356,7 +356,8 @@
         talkMode: false,
         petHeat: 0,
         joy: 0,                      // 嬉しさ 0..1（撫での速さ・継続時間で上がる）
-        joyPeakDone: false,          // 嬉しさ最大の跳ねる2音は1回だけ鳴らす
+        joyPeakDone: false,          // ハート到達後は、嬉しさが下がるまで再蓄積しない
+        heartCharge: 0,              // ハートまでの蓄積 0..1（最大をキープした時間で溜まる）
         justWoke: false,             // 睡眠から今まさに起きた
         slowBlinkAt: 0,              // 撫で終わりの「ゆっくり1回瞬き」予約時刻
         glance: null,                // 撫で終わりに指の方を一度見る {x, y, until}
@@ -756,20 +757,37 @@
         S.petHeat = Math.max(0, S.petHeat - dt * 1.1);
         if (!ptr.down) stroking = false;
 
-        /* --- 嬉しさ：撫での速さと継続で上がり、止めても少し余韻が残ってから戻る --- */
+        /* --- 嬉しさ：撫での速さと継続で上がり、止めても少し余韻が残ってから戻る ---
+           笑顔（∩）の段階を長く楽しめるよう、joy が笑顔域に入ってからは
+           上がり方を大幅に落とす。ハートは joy 最大到達では出さず、
+           「最大を数秒キープし続けたとき」だけ出る特別な段階にする */
         const pettingNow = ptr.down && now - lastPetAt < 400;
         if (pettingNow) {
           const speedBoost = Math.max(0, Math.min(1, S.petSpeed / 1100));
-          S.joy = Math.min(1, S.joy + dt * (0.30 + 0.55 * speedBoost));
+          let rate = 0.30 + 0.55 * speedBoost;
+          if (S.joy > 0.55) rate *= 0.32; // ∩ になり始めたらゆっくりに
+          if (S.joy > 0.80) rate *= 0.45; // ハート域に近づくほどさらにゆっくり
+          S.joy = Math.min(1, S.joy + dt * rate);
         } else if (now - lastPetAt > 1200) {
           S.joy = Math.max(0, S.joy - dt * 0.30); // 余韻（約1.2秒）のあと、ゆっくり通常へ
         }
-        if (S.joy >= 0.99 && !S.joyPeakDone) { // 嬉しさ最大：跳ねる2音＋ハートの目を1回だけ
-          S.joyPeakDone = true;
-          SFX.happy(true);
-          S.heartUntil = now + 1200;
+        // ハートまでの蓄積：最大（0.97以上）を撫で続けている間だけ溜まる
+        if (S.joyPeakDone) {
+          S.heartCharge = 0;
+        } else if (pettingNow && S.joy >= 0.97) {
+          S.heartCharge = Math.min(1, S.heartCharge + dt / 3.2); // 約3.2秒キープでハートへ
+        } else {
+          // 撫でが弱まった／止まったら、蓄積は少しずつリセットされる
+          S.heartCharge = Math.max(0, S.heartCharge - dt * 0.45);
+          if (S.joy < 0.85) S.heartCharge = Math.max(0, S.heartCharge - dt * 0.60);
         }
-        if (S.joy < 0.35) { S.joyPeakDone = false; }
+        if (S.heartCharge >= 1 && !S.joyPeakDone) { // 最大キープ達成：跳ねる音＋ハートの目
+          S.joyPeakDone = true;
+          S.heartCharge = 0;
+          SFX.happy(true);
+          S.heartUntil = now + 1400;
+        }
+        if (S.joy < 0.45) { S.joyPeakDone = false; S.heartCharge = 0; }
         if (!pettingNow) { S.petSpeed *= Math.exp(-dt * 4); S.petVelX *= Math.exp(-dt * 4); }
         // 傾き：撫でる方向へ少し傾き、嬉しいときは小さく揺れる
         eye.tiltT = Math.max(-1, Math.min(1, S.petVelX / 2600)) * 0.10
