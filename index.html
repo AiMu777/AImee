@@ -449,7 +449,8 @@
           const r = Math.min(hw, hh); // pill の角丸半径
           // 格子は画面座標に固定（目が動いてもドット位置は揺れない）
           // 探索範囲は ∩ 型アーチ／ハート／>< の分だけ少し広げる
-          const bw = Math.max(hw, g.ew * 0.62) * (1 + eye.heart * 0.25 + eye.ouch * 0.15);
+          const bw = Math.max(hw, g.ew * 0.62) * (1 + eye.heart * 0.25 + eye.ouch * 0.15)
+                   + joyArc * g.eh * 0.10; // ∩ アーチの丸キャップ分まで走査範囲に入れる
           const bh = Math.max(hh, g.eh * 0.38) * (1 + eye.ouch * 0.9 + eye.heart * 0.2);
           const x0 = Math.floor((cxp - bw - step) / step) * step;
           const x1 = cxp + bw + step;
@@ -468,12 +469,31 @@
               let d = Math.hypot(ax, ay) + Math.min(Math.max(qx, qy), 0) - r;
               if (joyArc > 0.001) {
                 // ∩ 型アーチ（上に凸の太い帯）：細目からここへ滑らかに混ざる
-                const aw = hw * 1.12;
-                const rise = g.eh * 0.30;
-                const u = Math.max(-1.4, Math.min(1.4, (rx - cxp) / aw));
-                const yc = cyp - rise * (1 - u * u) + rise * 0.22;
-                const th = Math.max(5, g.eh * 0.15) * (0.6 + 0.4 * openNow);
-                const dArch = Math.max(Math.abs(ry - yc) - th / 2, Math.abs(rx - cxp) - aw);
+                // 帯の太さは全域で均一にする：中心線を円弧とし、その中心線からの
+                // 実距離（帯に垂直な距離）で判定する。放物線＋縦距離で測ると
+                // 傾きの急な両端ほど実効の太さが細る（三日月状の先細り）ため。
+                // 両端は端点からの距離で決まる半円キャップになり、太さを保った
+                // まま丸く終わる
+                const aw = hw * 1.12;              // アーチの半幅（弦の半分）
+                const rise = g.eh * 0.30;          // アーチの高さ（サジッタ）
+                const topY = cyp - rise * 0.78;    // アーチ頂点の y
+                const R = (aw * aw + rise * rise) / (2 * rise); // 中心線の円弧半径
+                const oyC = topY + R;              // 円弧の中心（頂点の真下 R の点）
+                const th = Math.max(5, g.eh * 0.15) * (0.6 + 0.4 * openNow); // 帯の太さ
+                const dxA = rx - cxp, dyA = ry - oyC;
+                const theta = Math.atan2(dxA, -dyA);            // 真上方向からの角度
+                const maxTheta = Math.atan2(aw, R - rise);      // 端点の角度
+                let dCenter;
+                if (dyA < 0 && Math.abs(theta) <= maxTheta) {
+                  dCenter = Math.abs(Math.hypot(dxA, dyA) - R); // 円弧への最短距離
+                } else {
+                  const ey = topY + rise;                       // 両端点への距離（丸キャップ）
+                  dCenter = Math.min(
+                    Math.hypot(rx - (cxp - aw), ry - ey),
+                    Math.hypot(rx - (cxp + aw), ry - ey)
+                  );
+                }
+                const dArch = dCenter - th / 2;
                 d = d * (1 - joyArc) + dArch * joyArc;
               }
               if (eye.heart > 0.001) {
