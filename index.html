@@ -298,6 +298,10 @@
           if (!sfxReady("sleepy", 4000)) return;
           speak({ n: 5, base: 460, rise: -0.55, stepDur: 0.17, gap: 0.06, type: "triangle", vol: 0.22, spread: 0.12 });
         },
+        wakeUp() {         // 起床：寝ている子を起こした瞬間に鳴る、柔らかく上向く短いフレーズ
+          if (!sfxReady("wakeUp", 600)) return;
+          speak({ n: 3, base: 540, rise: 0.65, stepDur: 0.09, gap: 0.035, type: "triangle", vol: 0.26, spread: 0.16 });
+        },
         chatter(len) {     // 会話：3〜6音節のお喋りフレーズ（セリフの長さに少し合わせる）
           if (!sfxReady("chatter", 350)) return;
           const n = Math.max(3, Math.min(6, Math.round((len || 8) / 3)));
@@ -329,7 +333,7 @@
          目の状態 — すべてフレーム単位で補間する（rAF駆動）
          ============================================================ */
       const eye = {
-        open: 1, openT: 1,          // まぶたの開き 0..1
+        open: 0.06, openT: 0.06,     // まぶたの開き 0..1（起動直後は睡眠中なので閉じた状態から始める）
         wide: 1, wideT: 1,           // 見開き倍率（驚き・音反応）
         squint: 0, squintT: 0,       // 撫でられ細目 0..1
         gx: 0, gy: 0,                // 視線（現在）
@@ -340,13 +344,13 @@
         round: 0, roundT: 0,         // 驚き：円に近い形への移行 0..1
         heart: 0, heartT: 0,         // ハート型マスクへの移行 0..1
         ouch: 0, ouchT: 0,           // >< ギュッと閉じへの移行 0..1
-        droop: 0, droopT: 0,         // 垂れ目（眠気・寂しさ）0..1
+        droop: 0.9, droopT: 0.9,     // 垂れ目（眠気・寂しさ）0..1（起動直後は睡眠中なので垂れた状態から）
         winkSide: 0,                 // ウインク中の目（-1 左 / 1 右 / 0 なし）
       };
       const S = {
         lastInteract: performance.now(),
-        sleeping: false,
-        drowsy: 0,                   // 眠気 0..1（補間）
+        sleeping: true,              // 起動直後はいつも寝ている（起こされるまで睡眠のまま）
+        drowsy: 1,                   // 眠気 0..1（補間）（起動直後から最大＝目を閉じてZzが出る）
         blinkAt: performance.now() + 2200,
         blinkStart: -1,
         blinkDur: 150,
@@ -659,7 +663,9 @@
         ptr.downAt = performance.now(); ptr.downX = ptr.x; ptr.downY = ptr.y;
         ptr.moved = 0; ptr.longDone = false;
         petTravel = 0; petLastX = ptr.x; petLastY = ptr.y;
+        const wasSleeping = S.sleeping; // 起こすタップかどうかを wake() の前に控える
         wake(performance.now());
+        if (wasSleeping) SFX.wakeUp(); // 起こした瞬間（指が触れた時点）に起床フレーズを発火
         S.justWoke = false;
       });
       stage.addEventListener("pointermove", e => {
