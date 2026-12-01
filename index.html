@@ -60,6 +60,10 @@
          ・コミュニケーションは画面への直接タッチのみ
            （タップ＝驚く／目より上をなぞる＝撫で／目の前でグルグル＝目が回る
              ／ダブルタップ・長押し＝会話モード）
+         ・あくび：ウトウト段階と、起きた直後にたまにする。目が横に伸びて
+           平たくなり→ゆっくり閉じる動き＋長い電子音。あくび後は眠気が進む
+         ・自発的な声：触らなくても、起きている間はたまに小さな独り言や鼻歌、
+           寝ている間はもっと稀に・小さく寝言を出す（音量は反応音より控えめ）
          ・会話モード：ダブルタップ or 目の長押しで切替。
            入っている間はお喋り電子音と目の反応が増える（画面に文字は一切出さない）
          ============================================================ */
@@ -314,6 +318,28 @@
             S.talkUntil = Math.max(S.talkUntil, performance.now() + 300);
           } catch (e) { /* 音が出なくても目の弾みは止めない */ }
         },
+        yawn() {           // あくび：ゆっくり下がって戻る、長い1フレーズ（下り＋戻りの2音節）
+          if (!sfxReady("yawn", 3000)) return;
+          if (!ensureAudio()) return;
+          try {
+            const t0 = actx.currentTime + 0.02;
+            chirp(t0, 640, 350, 1.05, "triangle", 0.20, 0.92);        // ふぁ〜と下がる
+            chirp(t0 + 1.12, 350, 520, 0.55, "triangle", 0.15, 0);    // ん、と戻る
+            S.talkUntil = Math.max(S.talkUntil, performance.now() + 700);
+          } catch (e) { /* 音が出なくてもあくびの目の動きは止めない */ }
+        },
+        murmur(asleep) {   // 自発的な声：触られていないときに自分から出す小さな声。
+                           // 起きている間＝独り言 or 鼻歌、寝ている間＝寝言。
+                           // 音量は通常の反応音よりはっきり控えめにする
+          if (!sfxReady("murmur", 9000)) return;
+          if (asleep) {    // 寝言：低く・遅く・小さく、下がり気味に2音節
+            speak({ n: 2, base: 360 + Math.random() * 70, rise: -0.3, stepDur: 0.17, gap: 0.08, type: "triangle", vol: 0.085, spread: 0.10 });
+          } else if (Math.random() < 0.5) { // 鼻歌っぽい：長めの音節を柔らかくつなぐ
+            speak({ n: Math.random() < 0.5 ? 4 : 3, base: 540 + Math.random() * 140, rise: Math.random() * 0.3 - 0.05, stepDur: 0.17, gap: 0.05, type: "triangle", vol: 0.125, spread: 0.22 });
+          } else {         // 独り言：短いお喋りを小さく
+            speak({ n: 2 + Math.round(Math.random() * 2), base: 600 + Math.random() * 120, rise: Math.random() * 0.4 - 0.2, stepDur: 0.08, gap: 0.04, type: "square", vol: 0.115, spread: 0.28 });
+          }
+        },
         dizzy() {          // 目が回る：高→低へ落ちていくホイッスルっぽい音（途中で一度うねる）
           if (!sfxReady("dizzy", 1200)) return;
           if (!ensureAudio()) return;
@@ -393,6 +419,10 @@
         zAt: 0,                      // 次の Zz 発生時刻
         zList: [],                   // 浮かんでいる Z {born, x, y}
         tapStreak: [],               // ポーク連打の検出用タップ時刻
+        yawnStart: -1,               // あくび開始時刻（-1 = していない）
+        yawnAt: 0,                   // ウトウト時に次にあくびしてよい時刻
+        yawnPendingAt: 0,            // 起きた直後のあくび予約時刻（0 = 予約なし）
+        spontAt: performance.now() + 25000 + Math.random() * 30000, // 次に自発的な声を出す時刻
       };
       const lerpK = (dt, speed) => 1 - Math.exp(-dt * speed); // フレームレート非依存の補間係数
       /* --- 二本指ピンチ（挟む→ブルン） ---
@@ -444,6 +474,13 @@
           if (p >= 1) { S.winkStart = -1; eye.winkSide = 0; }
           else winkDip = Math.sin(Math.PI * p);
         }
+        // あくび：位相を時刻から計算。横に大きく伸びて平たくなり→ゆっくり閉じて→戻る
+        let yawnEnv = 0;
+        if (S.yawnStart > 0) {
+          const p = (now - S.yawnStart) / 1900;
+          if (p >= 1) { S.yawnStart = -1; }
+          else yawnEnv = Math.sin(Math.PI * p);
+        }
         const openNow = Math.max(0.04, eye.open * (1 - blinkDip * 0.96));
         const squint = eye.squint;
         // お喋り中：フレーズの盛り上がりで少し見開き、小さく弾む（音と目の同期）
@@ -454,8 +491,8 @@
         const droop = eye.droop;
         const hScale = openNow * (1 - squint * 0.45) * eye.wide * (1 + 0.06 * talkPulse) * (1 - droop * 0.22);
         const wScale = (1 + squint * 0.12) * (0.92 + 0.08 * eye.wide);
-        let ew = g.ew * wScale;
-        let eh = Math.max(3, g.eh * hScale);
+        let ew = g.ew * wScale * (1 + 0.55 * yawnEnv); // あくび中は横に大きく伸びる
+        let eh = Math.max(3, g.eh * hScale * (1 - 0.80 * Math.pow(yawnEnv, 1.25))); // 平たくなって閉じていく
         // 驚き：縦 pill から円に近い形へ（幅を広げ、高さを直径に寄せる）
         if (eye.round > 0.001) {
           const dia = g.ew * 2.05;
@@ -694,6 +731,17 @@
         SFX.surprise();
         wake(now);
       }
+      function startYawn(now, fromDrowsy) {
+        if (S.yawnStart > 0) return;
+        S.yawnStart = now;
+        SFX.yawn();
+        if (fromDrowsy) {
+          // あくびをすると眠気が少し進む（寝落ちに近づく）：眠気を直接進め、
+          // 放置時間も少し進んだことにして、ウトウト→睡眠の流れを早める
+          S.drowsy = Math.min(1, S.drowsy + 0.10);
+          S.lastInteract -= 5000;
+        }
+      }
       function inEyeZone(x, y, padScale) {
         const g = eyeGeom();
         const pad = g.eh * (padScale || 0.55);
@@ -733,7 +781,11 @@
         pointers.set(e.pointerId, { x: p.x, y: p.y });
         const wasSleeping = S.sleeping; // 起こすタップかどうかを wake() の前に控える
         wake(performance.now());
-        if (wasSleeping) SFX.wakeUp(); // 起こした瞬間（指が触れた時点）に起床フレーズを発火
+        if (wasSleeping) {
+          SFX.wakeUp(); // 起こした瞬間（指が触れた時点）に起床フレーズを発火
+          // 起きた直後はたまに寝起きのあくびをする（少し間を置いて予約）
+          if (Math.random() < 0.45) S.yawnPendingAt = performance.now() + 1000 + Math.random() * 900;
+        }
         S.justWoke = false;
         if (pointers.size === 2) {
           // 二本指になった：ピンチ開始。単指のタップ/撫で/長押しはこのジェスチャでは無効化
@@ -997,6 +1049,20 @@
         if (S.sleeping) eye.openT = 0.06;
         else eye.openT = 1 - S.drowsy * 0.55;
 
+        /* --- あくびの発動 ---
+           ・ウトウト段階（眠気がかなり進んだがまだ寝ていない）でたまにする。
+             あくび後は startYawn 側で眠気が少し進み、寝落ちに近づく
+           ・起きた直後に予約された寝起きあくび */
+        if (S.yawnPendingAt && now >= S.yawnPendingAt) {
+          S.yawnPendingAt = 0;
+          if (!S.sleeping && !pinch.active) startYawn(now, false);
+        }
+        if (!S.sleeping && S.drowsy > 0.5 && S.yawnStart < 0 && now > S.yawnAt &&
+            now >= S.dizzyUntil && !pinch.active && !ptr.down) {
+          startYawn(now, true);
+          S.yawnAt = now + 18000 + Math.random() * 16000; // 次のあくびはしばらく先
+        }
+
         /* --- まばたき予約（眠いほどゆっくり・頻繁） --- */
         if (S.slowBlinkAt && now >= S.slowBlinkAt) { // 撫で終わりの、ゆっくり1回瞬き
           S.slowBlinkAt = 0;
@@ -1071,6 +1137,22 @@
         if (S.talkMode && !S.sleeping && idleFor > 20000 && now - lastIdleLineAt > 20000) {
           lastIdleLineAt = now;
           SFX.chatter(8 + Math.random() * 8);
+        }
+
+        /* --- 自発的な声：触らなくても、たまに自分から声を出す ---
+           起きている間は25〜70秒に1回ほど小さな独り言／鼻歌、寝ている間は
+           もっと稀に（60〜120秒）もっと小さく寝言。音は初回タップで解放
+           されるまで出せないので、AudioContext が running のときだけ発火し、
+           触っている最中や他のフレーズの再生中には重ねない */
+        if (actx && actx.state === "running" && !ptr.down && !pinch.active &&
+            now >= S.spontAt && now >= S.talkUntil && idleFor > 4000) {
+          if (S.sleeping) {
+            SFX.murmur(true);
+            S.spontAt = now + 60000 + Math.random() * 60000;
+          } else {
+            SFX.murmur(false);
+            S.spontAt = now + 25000 + Math.random() * 45000;
+          }
         }
 
         drawEyes(now);
