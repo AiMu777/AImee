@@ -56,7 +56,7 @@
       <canvas id="eyeCanvas"></canvas>
       <canvas id="handCanvas"></canvas>
     </div>
-    <p class="sr-only">AImeeは、黒い画面にドットの目だけが浮かぶ相棒キャラクターです。タップで起こし、目の上をなでると喜び、画面の下の方をタップするとごはんを食べます。世話をすると少しずつ成長して、目の色や形、声の高さが変わっていきます。</p>
+    <p class="sr-only">AImeeは、黒い画面にドットの目だけが浮かぶ相棒キャラクターです。はじめてのときはドットの卵が表示され、卵をなで続けるとヒビが入って、生まれた子の目の色は20色の中からランダムに決まります。タップで起こし、目の上をなでると喜び、画面の下の方をタップするとごはんを食べます。世話をすると少しずつ成長して、目の色や形、声の高さが変わっていきます。</p>
 
     <script>
       "use strict";
@@ -80,6 +80,14 @@
            閉じている間の経過も次回反映する。放置で死なない・退化しない。
            仲良し度で4段階に成長し、目の大きさ・丸み・色・声の高さが補間で変わる。
            ごはんは画面下部タップ（ドットのおやつ＋パクパク）。数値・文字は出さない
+         ・卵と孵化：保存データがない初回はドットの卵から始まる。卵の上で
+           なでる（往復ストローク）と孵化ゲージが貯まり（保存される）、25/50/75%
+           でヒビが段階的に入り、100%で殻が割れて段階1の赤ちゃんが生まれる。
+           目の色は20色パレット（通常17色＋特別色：金・虹・白、低確率）から
+           孵化時にランダムで決まり保存される。成長時の色はその子の色を基準に
+           淡く→基準→深く→温かみ、と変化する。既存の保存済みユーザーは
+           従来のシアン系の色のまま（レガシー扱いで壊さない）。卵の間は
+           空腹・さみしさは進まない
          ============================================================ */
       const stage = document.getElementById("stage");
       const eyeCv = document.getElementById("eyeCanvas");
@@ -423,6 +431,62 @@
             setTimeout(() => { try { speak({ n: 4, base: 1040, rise: 0.5, stepDur: 0.06, gap: 0.02, type: "square", vol: 0.24, spread: 0.2 }); } catch (e) {} }, 380);
           } catch (e) {}
         },
+        eggKnock() {       // 卵をタップ：コツン、という殻の音
+          if (!sfxReady("eggKnock", 220)) return;
+          if (!ensureAudio()) return;
+          try {
+            const t0 = actx.currentTime + 0.02;
+            chirp(t0, 300, 150, 0.09, "triangle", 0.30, 0);
+            chirp(t0 + 0.02, 620, 420, 0.05, "square", 0.08, 0);
+          } catch (e) {}
+        },
+        eggRub() {         // 卵をさすったとき：ごく小さな殻のこすれ＋中の気配
+          if (!sfxReady("eggRub", 500)) return;
+          if (!ensureAudio()) return;
+          try { chirp(actx.currentTime + 0.02, 240, 190, 0.10, "triangle", 0.07, 0); } catch (e) {}
+        },
+        eggMuffle() {      // 内側から：殻ごしのこもった小さな鳴き声
+          if (!sfxReady("eggMuffle", 2500)) return;
+          if (!ensureAudio()) return;
+          try {
+            const t0 = actx.currentTime + 0.02;
+            // ローパスを強くかけて「殻の中から」聞こえるようにする
+            const o = actx.createOscillator(), g = actx.createGain(), flt = actx.createBiquadFilter();
+            flt.type = "lowpass"; flt.frequency.value = 620; flt.Q.value = 0.7;
+            o.type = "triangle";
+            o.frequency.setValueAtTime(540, t0);
+            o.frequency.exponentialRampToValueAtTime(760, t0 + 0.13);
+            o.frequency.exponentialRampToValueAtTime(610, t0 + 0.30);
+            g.gain.setValueAtTime(0, t0);
+            g.gain.linearRampToValueAtTime(0.14, t0 + 0.04);
+            g.gain.setValueAtTime(0.14, t0 + 0.20);
+            g.gain.linearRampToValueAtTime(0, t0 + 0.32);
+            o.connect(flt); flt.connect(g); g.connect(master);
+            o.start(t0); o.stop(t0 + 0.4);
+          } catch (e) {}
+        },
+        crack() {          // ヒビが入る：ピシッと短く鋭い音
+          if (!sfxReady("crack", 400)) return;
+          if (!ensureAudio()) return;
+          try {
+            const t0 = actx.currentTime + 0.02;
+            chirp(t0, 1500, 700, 0.06, "square", 0.16, 0);
+            chirp(t0 + 0.07, 1200, 520, 0.08, "square", 0.12, 0);
+            chirp(t0 + 0.16, 900, 430, 0.10, "triangle", 0.14, 0);
+          } catch (e) {}
+        },
+        hatch() {          // 誕生：パカッと割れる音＋記念フレーズ
+          if (!ensureAudio()) return;
+          try {
+            const t0 = actx.currentTime + 0.02;
+            chirp(t0, 1300, 600, 0.07, "square", 0.18, 0);
+            chirp(t0 + 0.08, 1000, 480, 0.09, "square", 0.14, 0);
+            setTimeout(() => { try {
+              speak({ n: 5, base: 1180, rise: 0.7, stepDur: 0.065, gap: 0.025, type: "square", vol: 0.30, spread: 0.24 });
+              setTimeout(() => { try { speak({ n: 4, base: 990, rise: 0.5, stepDur: 0.07, gap: 0.03, type: "triangle", vol: 0.24, spread: 0.2 }); } catch (e) {} }, 420);
+            } catch (e) {} }, 220);
+          } catch (e) {}
+        },
       };
 
       /* ============================================================
@@ -489,7 +553,85 @@
         snack: null, munchUntil: 0, growthUntil: 0, sulkUntil: 0, sulkSide: 1,
         growlAt: 0, callAt: 0, reunionPending: false, awayMs: 0,
         lastSaveAt: 0, bondCooldownAt: 0,
+        // --- 卵と孵化 ---
+        hatched: true,               // false の間は卵を表示（初回のみ loadGrowth で false になる）
+        hatchProgress: 0,            // 孵化ゲージ 0..1（保存される）
+        colorId: -1,                 // 孵化時に決まる色（COLOR_PALETTE の index、-1 = 未決定）
+        legacyColor: false,          // 既存保存ユーザー：従来の固定4色のままにする
+        eggWobbleStart: -1,          // 卵が揺れ始めた時刻
+        eggWobbleAt: 0,              // 次に自発的に小さく揺れる時刻
+        eggMuffleAt: 0,              // 次に内側からこもった音を出す時刻
+        shellParts: [],              // 孵化時に飛ぶ殻の破片ドット
+        hatchingUntil: 0,            // 孵化演出の期限
       };
+      /* ===== 孵化カラー：20色パレット =====
+         通常色17色＋特別色3色（金・虹・白）。特別色は低確率。
+         孵化の瞬間にランダムで1色決まり、保存される */
+      const COLOR_PALETTE = [
+        { rgb: [135, 206, 250] },  // 0 水色
+        { rgb: [53, 200, 242] },   // 1 シアン
+        { rgb: [32, 201, 151] },   // 2 エメラルド
+        { rgb: [168, 240, 199] },  // 3 ミント
+        { rgb: [74, 144, 245] },   // 4 青
+        { rgb: [167, 139, 250] },  // 5 紫
+        { rgb: [199, 181, 253] },  // 6 ラベンダー
+        { rgb: [244, 114, 182] },  // 7 ピンク
+        { rgb: [251, 182, 206] },  // 8 さくら色
+        { rgb: [251, 146, 60] },   // 9 オレンジ
+        { rgb: [250, 224, 92] },   // 10 レモン
+        { rgb: [163, 230, 53] },   // 11 ライム
+        { rgb: [56, 189, 248] },   // 12 スカイブルー
+        { rgb: [255, 127, 102] },  // 13 コーラル
+        { rgb: [110, 231, 183] },  // 14 ミントグリーン
+        { rgb: [251, 113, 133] },  // 15 ローズ
+        { rgb: [45, 212, 191] },   // 16 ターコイズ
+        { rgb: [250, 199, 60], special: "gold" },    // 17 金色（特別）
+        { rgb: [255, 120, 200], special: "rainbow" }, // 18 虹色（特別・ゆっくり色が移ろう）
+        { rgb: [255, 255, 255], special: "white" },  // 19 ホワイト（特別）
+      ];
+      function pickColorId() {
+        // 重み：通常色は各10、特別色は金4・虹3・白4（合計181、特別色は約6%）
+        const weights = COLOR_PALETTE.map(c => c.special === "rainbow" ? 3 : c.special ? 4 : 10);
+        let total = 0; for (const w of weights) total += w;
+        let r = Math.random() * total;
+        for (let i = 0; i < weights.length; i++) { r -= weights[i]; if (r <= 0) return i; }
+        return 1;
+      }
+      function hslToRgb(h, s, l) {
+        h = ((h % 360) + 360) % 360 / 360;
+        const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+        const p = 2 * l - q;
+        const f = t => {
+          if (t < 0) t += 1; if (t > 1) t -= 1;
+          if (t < 1 / 6) return p + (q - p) * 6 * t;
+          if (t < 1 / 2) return q;
+          if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
+          return p;
+        };
+        return [Math.round(f(h + 1 / 3) * 255), Math.round(f(h) * 255), Math.round(f(h - 1 / 3) * 255)];
+      }
+      // その子の基準色から、成長段階ごとの色を導く：
+      // 段階0（赤ちゃん）は淡く → 段階1は基準色そのまま → 段階2は深く → 段階3は少し温かみ
+      function deriveStageColor(base, stageIdx) {
+        if (stageIdx <= 0) return base.map(c => Math.round(c + (255 - c) * 0.48));
+        if (stageIdx === 1) return base.slice();
+        if (stageIdx === 2) return base.map(c => Math.round(c * 0.74));
+        return [
+          Math.min(255, Math.round(base[0] * 0.95 + 38)),
+          Math.min(255, Math.round(base[1] * 0.95 + 14)),
+          Math.max(0, Math.round(base[2] * 0.88 - 16)),
+        ];
+      }
+      function personalBaseColor() {
+        if (S.colorId == null || S.colorId < 0 || !COLOR_PALETTE[S.colorId]) return null;
+        const entry = COLOR_PALETTE[S.colorId];
+        if (entry.special === "rainbow") {
+          // 虹色：約14秒でゆっくり一巡する
+          const hue = (performance.now() / 14000 * 360) % 360;
+          return hslToRgb(hue, 0.85, 0.66);
+        }
+        return entry.rgb;
+      }
       /* ===== 成長段階（色・形・声） =====
          0 小さい頃：小さく丸っこい／淡い水色／高めの声／よく寝る
          1 子ども：現行の縦pill／シアン／標準
@@ -507,10 +649,18 @@
         const i = Math.min(2, Math.floor(v)), f = v - i;
         const a = STAGES[i], b = STAGES[i + 1] || a;
         const L = (x, y) => x + (y - x) * f;
+        let col = [L(a.color[0], b.color[0]), L(a.color[1], b.color[1]), L(a.color[2], b.color[2])];
+        // 孵化で色が決まった子は、その子の色を基準に段階色を導く。
+        // レガシー（既存保存）ユーザーは上の固定4色のまま
+        const base = S.legacyColor ? null : personalBaseColor();
+        if (base) {
+          const ca = deriveStageColor(base, i), cb = deriveStageColor(base, Math.min(3, i + 1));
+          col = [L(ca[0], cb[0]), L(ca[1], cb[1]), L(ca[2], cb[2])];
+        }
         return {
           ew: L(a.ew, b.ew), eh: L(a.eh, b.eh), gap: L(a.gap, b.gap),
           pitch: L(a.pitch, b.pitch),
-          color: [L(a.color[0], b.color[0]), L(a.color[1], b.color[1]), L(a.color[2], b.color[2])],
+          color: col,
         };
       }
       function eyeColorCSS(alpha) {
@@ -528,15 +678,30 @@
           localStorage.setItem(SAVE_KEY, JSON.stringify({
             stage: S.stage, bond: S.bond, satiety: S.satiety,
             loneliness: S.loneliness, lastSeen: Date.now(),
+            hatched: S.hatched, hatchProgress: S.hatchProgress, colorId: S.colorId,
           }));
         } catch (e) { /* 保存できない環境でも遊びは続ける */ }
       }
       function loadGrowth() {
         try {
           const raw = localStorage.getItem(SAVE_KEY);
-          if (!raw) return;
+          if (!raw) {
+            // 保存データがない初回：卵から始める
+            S.hatched = false; S.hatchProgress = 0; S.colorId = -1; S.legacyColor = false;
+            return;
+          }
           const d = JSON.parse(raw);
           if (!d) return;
+          // 卵まわりの復元：この機能より前の保存には hatched / colorId が無い。
+          // その場合は「もう生まれている・色は従来のシアン系のまま」として扱う
+          if ("hatched" in d) {
+            S.hatched = d.hatched !== false;
+            S.hatchProgress = Math.max(0, Math.min(1, +d.hatchProgress || 0));
+            S.colorId = (typeof d.colorId === "number") ? d.colorId : -1;
+            S.legacyColor = false;
+          } else {
+            S.hatched = true; S.hatchProgress = 1; S.colorId = -1; S.legacyColor = true;
+          }
           S.stage = Math.max(0, Math.min(3, d.stage | 0));
           S.visualStage = S.stage;
           S.bond = Math.max(0, +d.bond || 0);
@@ -545,11 +710,11 @@
           const away = Math.max(0, Date.now() - (+d.lastSeen || Date.now()));
           S.awayMs = away;
           const hrs = away / 3600000;
-          if (hrs > 0.02) {
+          if (S.hatched && hrs > 0.02) { // 卵の間は空腹・さみしさは進まない
             S.satiety = Math.max(0, S.satiety - hrs * 0.11);      // 約9時間で空腹に
             S.loneliness = Math.min(1, S.loneliness + hrs * 0.16); // 約6時間で最大にさみしく
           }
-          if (away > 2 * 3600000) S.reunionPending = true; // 久しぶりの再会
+          if (S.hatched && away > 2 * 3600000) S.reunionPending = true; // 久しぶりの再会
         } catch (e) {}
       }
       loadGrowth();
@@ -646,6 +811,15 @@
         const pinchSq = Math.max(-0.7, Math.min(1, pinch.smooth));
         ew *= (1 - pinchSq * 0.55);
         eh *= (1 + pinchSq * 0.28);
+        // 誕生直後：殻から出たばかりの目が小さく出て、ぱっと開く
+        if (S.hatchingUntil && now < S.hatchingUntil) {
+          const hatchAge = now - (S.hatchingUntil - 2200);
+          if (hatchAge < 800) {
+            const hp = Math.max(0, Math.min(1, hatchAge / 800));
+            const hs = 0.45 + 0.55 * (1 - Math.pow(1 - hp, 3));
+            ew *= hs; eh *= hs;
+          }
+        }
         let gapEff = g.gap * (1 - pinchSq * 0.42);
         let ox = eye.gx * g.ew * 0.55;
         let oy = eye.gy * g.eh * 0.22 + eye.bobY + eye.bounce + talkBob + droop * g.eh * 0.045;
@@ -857,6 +1031,208 @@
         saveGrowth();
       }
 
+      /* ============================================================
+         卵と孵化
+         ・卵はクリーム色のドットで描く楕円（上は少し細い卵型）＋うっすら模様
+         ・ヒビは孵化ゲージの段階で増える：25%で小さく、50%で広がり、
+           75%で大きく割れ目が入り、卵がブルブル震える
+         ・100%で殻が割れて段階0（小さい丸目）の赤ちゃんが生まれる
+         ============================================================ */
+      function eggGeom() {
+        const base = Math.min(W, H);
+        const land = W > H * 1.05;
+        const k = land ? 1.15 : 1;
+        return { cx: W / 2, cy: H / 2 + base * 0.02, ew: base * 0.46 * k, eh: base * 0.60 * k };
+      }
+      function inEggZone(x, y, scale) {
+        const g = eggGeom();
+        const s = scale || 1;
+        return Math.abs(x - g.cx) < g.ew * 0.62 * s && Math.abs(y - g.cy) < g.eh * 0.62 * s;
+      }
+      // ヒビの線（卵中心を原点に、x は半幅比、y は半高比で表した折れ線）
+      const CRACK_MAIN = [[0, -0.58], [0.09, -0.40], [-0.07, -0.24], [0.11, -0.08], [-0.05, 0.10], [0.08, 0.26], [-0.02, 0.40]];
+      const CRACK_BRANCH1 = [[-0.07, -0.24], [-0.22, -0.16], [-0.30, -0.02]];
+      const CRACK_BRANCH2 = [[0.11, -0.08], [0.26, 0.0], [0.33, 0.12]];
+      function crackDist(x, y, g) {
+        // 点からヒビ折れ線までの最短距離（px）。表示する線の本数はゲージで決まる
+        const p = S.hatchProgress;
+        if (p < 0.25) return Infinity;
+        const lines = [];
+        const mainN = p < 0.5 ? 3 : (p < 0.75 ? 5 : CRACK_MAIN.length);
+        lines.push(CRACK_MAIN.slice(0, mainN));
+        if (p >= 0.5) lines.push(CRACK_BRANCH1);
+        if (p >= 0.75) lines.push(CRACK_BRANCH2);
+        let best = Infinity;
+        for (const line of lines) {
+          for (let i = 0; i + 1 < line.length; i++) {
+            const ax = g.cx + line[i][0] * g.ew / 2, ay = g.cy + line[i][1] * g.eh / 2;
+            const bx = g.cx + line[i + 1][0] * g.ew / 2, by = g.cy + line[i + 1][1] * g.eh / 2;
+            const abx = bx - ax, aby = by - ay;
+            const tt = Math.max(0, Math.min(1, ((x - ax) * abx + (y - ay) * aby) / (abx * abx + aby * aby || 1)));
+            const d = Math.hypot(x - (ax + abx * tt), y - (ay + aby * tt));
+            if (d < best) best = d;
+          }
+        }
+        return best;
+      }
+      function drawEgg(now) {
+        const g0 = eggGeom();
+        // 揺れ：タップ／さすり／自発の小さな揺れ（開始時刻からの減衰振動）
+        let ox = Math.sin(now * 0.0011) * 1.6, oy = 0; // 普段の微かな揺らぎ
+        if (S.eggWobbleStart > 0) {
+          const p = (now - S.eggWobbleStart) / 750;
+          if (p >= 1) S.eggWobbleStart = -1;
+          else {
+            const amp = (1 - p) * g0.ew * 0.045 * (reduceMotion ? 0.4 : 1);
+            ox += Math.sin(p * Math.PI * 3.2) * amp;
+            oy += Math.abs(Math.sin(p * Math.PI * 3.2)) * amp * 0.25;
+          }
+        }
+        // 75%を超えたら、中の子が動いてブルブル震える
+        if (S.hatchProgress >= 0.75) {
+          const tr = reduceMotion ? 0.4 : 1;
+          ox += Math.sin(now * 0.085) * 1.7 * tr + Math.sin(now * 0.131 + 1.2) * 0.9 * tr;
+          oy += Math.sin(now * 0.103 + 0.5) * 1.1 * tr;
+        }
+        const g = { cx: g0.cx + ox, cy: g0.cy + oy, ew: g0.ew, eh: g0.eh };
+        const step = Math.max(3.5, Math.min(8, Math.min(W, H) * 0.013));
+        const dotR = step * 0.34;
+        const crackW = step * (S.hatchProgress >= 0.75 ? 0.95 : 0.7);
+        // うっすら模様（大きめの淡い斑点の中心・卵内座標）
+        const spots = [[-0.34, -0.30, 0.30], [0.38, 0.14, 0.34], [-0.16, 0.46, 0.26], [0.20, -0.52, 0.22]];
+        const x0 = Math.floor((g.cx - g.ew / 2 - step) / step) * step;
+        const x1 = g.cx + g.ew / 2 + step;
+        const y0 = Math.floor((g.cy - g.eh / 2 - step) / step) * step;
+        const y1 = g.cy + g.eh / 2 + step;
+        for (let y = y0; y <= y1; y += step) {
+          for (let x = x0; x <= x1; x += step) {
+            const nx = (x - g.cx) / (g.ew / 2);
+            const ny = (y - g.cy) / (g.eh / 2);
+            // 卵型：上ほど少し細くする
+            const wf = 0.90 + 0.10 * ny;
+            const q = (nx / wf) * (nx / wf) + ny * ny;
+            if (q > 1) continue;
+            // ヒビの上にあるドットは点灯させない（黒い割れ目になる）
+            if (crackDist(x, y, g) < crackW) continue;
+            // 模様：斑点の中は少し濃いクリーム、細かい斑はごく薄く
+            let r = 255, gg = 243, b = 226, a = 1;
+            let inSpot = false;
+            for (const s of spots) { if (Math.hypot(nx - s[0], ny - s[1]) < s[2]) { inSpot = true; break; } }
+            if (inSpot) { r = 243; gg = 219; b = 183; }
+            const hash = Math.abs(Math.sin(x * 12.9898 + y * 78.233) * 43758.5453) % 1;
+            if (!inSpot && hash < 0.10) { r = 238; gg = 222; b = 196; a = 0.85; }
+            // ふちはわずかに減光して形を滑らかに
+            const edge = 0.5 - (Math.sqrt(q) - 0.92) / 0.10;
+            const alpha = Math.max(0, Math.min(1, a * (q < 0.85 ? 1 : edge + 0.5)));
+            if (alpha <= 0.03) continue;
+            ectx.globalAlpha = alpha;
+            ectx.fillStyle = `rgb(${r},${gg},${b})`;
+            ectx.beginPath();
+            ectx.arc(x, y, dotR, 0, Math.PI * 2);
+            ectx.fill();
+          }
+        }
+        ectx.globalAlpha = 1;
+      }
+      /* --- 殻の破片：孵化の瞬間にドットの欠片が飛んで落ちて消える。
+             孵化直後は下半分の殻がしばらく残って、ゆっくり消える --- */
+      function spawnShell(now) {
+        const g = eggGeom();
+        const parts = [];
+        for (let i = 0; i < 16; i++) {
+          const ang = -Math.PI / 2 + (Math.random() * 2 - 1) * 1.25;
+          const sp = 0.10 + Math.random() * 0.22;
+          parts.push({
+            born: now, x: g.cx + (Math.random() * 2 - 1) * g.ew * 0.30, y: g.cy - g.eh * 0.18 + (Math.random() * 2 - 1) * g.eh * 0.16,
+            vx: Math.cos(ang) * sp * (Math.random() < 0.5 ? -1 : 1) * (0.4 + Math.random() * 0.8),
+            vy: -Math.abs(Math.sin(ang)) * sp - 0.08,
+            sz: 1 + Math.floor(Math.random() * 2),
+          });
+        }
+        S.shellParts = parts;
+      }
+      function drawShell(now) {
+        const step = Math.max(3.5, Math.min(8, Math.min(W, H) * 0.013));
+        // 下半分の殻（孵化後しばらく残る）
+        if (S.hatchingUntil && now < S.hatchingUntil) {
+          const g = eggGeom();
+          const fade = Math.max(0, Math.min(1, (S.hatchingUntil - now) / 900));
+          const sink = (1 - fade) * step * 2;
+          for (let y = Math.floor((g.cy) / step) * step; y <= g.cy + g.eh / 2 + step; y += step) {
+            for (let x = Math.floor((g.cx - g.ew / 2 - step) / step) * step; x <= g.cx + g.ew / 2 + step; x += step) {
+              const nx = (x - g.cx) / (g.ew / 2);
+              const ny = (y - g.cy) / (g.eh / 2);
+              if (ny < 0.42) continue;
+              const wf = 0.90 + 0.10 * ny;
+              const q = (nx / wf) * (nx / wf) + ny * ny;
+              if (q > 1) continue;
+              ectx.globalAlpha = 0.9 * fade;
+              ectx.fillStyle = "rgb(255,243,226)";
+              ectx.beginPath(); ectx.arc(x, y + sink, step * 0.34, 0, Math.PI * 2); ectx.fill();
+            }
+          }
+          ectx.globalAlpha = 1;
+        }
+        if (!S.shellParts.length) return;
+        const LIFE = 1500;
+        S.shellParts = S.shellParts.filter(pt => now - pt.born < LIFE);
+        ectx.fillStyle = "rgb(255,243,226)";
+        for (const pt of S.shellParts) {
+          const t = now - pt.born;
+          const fade = t < LIFE * 0.55 ? 1 : Math.max(0, 1 - (t - LIFE * 0.55) / (LIFE * 0.45));
+          const px = pt.x + pt.vx * t;
+          const py = pt.y + pt.vy * t + 0.5 * 0.00045 * t * t;
+          ectx.globalAlpha = fade;
+          for (let k = 0; k < pt.sz + 1; k++) {
+            ectx.beginPath();
+            ectx.arc(px + (k % 2) * step * 0.8, py + Math.floor(k / 2) * step * 0.8, step * 0.32, 0, Math.PI * 2);
+            ectx.fill();
+          }
+        }
+        ectx.globalAlpha = 1;
+      }
+      /* --- 卵をさする：往復ストロークの移動量で孵化ゲージが貯まる --- */
+      let eggLastX = null, eggLastY = null, eggTravel = 0;
+      function eggStrokeMove(now, x, y) {
+        if (S.hatched) return;
+        if (eggLastX === null) { eggLastX = x; eggLastY = y; return; }
+        const d = Math.hypot(x - eggLastX, y - eggLastY);
+        eggLastX = x; eggLastY = y;
+        if (d > 90 || !inEggZone(x, y, 1.25)) return;
+        eggTravel += d;
+        if (eggTravel < 110) return;
+        eggTravel = 0;
+        const before = S.hatchProgress;
+        S.hatchProgress = Math.min(1, S.hatchProgress + 0.038);
+        S.eggWobbleStart = now;
+        const stageOf = p => p >= 0.75 ? 3 : p >= 0.5 ? 2 : p >= 0.25 ? 1 : 0;
+        if (stageOf(S.hatchProgress) > stageOf(before)) {
+          SFX.crack(); // ヒビが一段階入った
+          if (S.hatchProgress >= 0.75) SFX.eggMuffle(); // 割れ目から鳴き声が漏れる
+        } else {
+          SFX.eggRub();
+        }
+        if (now - S.lastSaveAt > 3000) saveGrowth(); // 孵化ゲージをこまめに保存
+        if (S.hatchProgress >= 1) hatchNow(now);
+      }
+      function hatchNow(now) {
+        if (S.hatched) return;
+        S.hatched = true; S.hatchProgress = 1;
+        S.colorId = pickColorId(); // 何色が出るかはこの瞬間まで分からない
+        S.legacyColor = false;
+        S.stage = 0; S.visualStage = 0; S.bond = 0;
+        S.satiety = 0.9; S.loneliness = 0.1;
+        S.sleeping = false; S.drowsy = 0;
+        eye.open = 0.15; eye.openT = 1; eye.droop = 0; eye.droopT = 0; eye.wideT = 1.2;
+        S.lastInteract = now;
+        S.hatchingUntil = now + 2200;
+        S.growthUntil = now + 2200; // 誕生のキラキラにも使う
+        S.heartUntil = now + 1200;
+        spawnShell(now);
+        SFX.hatch();
+        saveGrowth();
+      }
+
       /* --- 眠気の「Zz」：ドットで描いた Z が目の上から浮かんで消える ---
          5×5 のドット文字を、そのまま LED ドットとして点灯させる */
       const Z_GLYPH = ["11111", "00010", "00100", "01000", "11111"];
@@ -1056,6 +1432,19 @@
         const p = toLocal(e);
         if (pointers.size >= 2 && !pointers.has(e.pointerId)) return; // 保持は2本まで
         pointers.set(e.pointerId, { x: p.x, y: p.y });
+        if (!S.hatched) {
+          // 卵の間：起こす・驚く等の通常反応はせず、コツンと揺れる＋さすり受付だけ
+          ptr.down = true; ptr.hover = true;
+          ptr.x = p.x; ptr.y = p.y;
+          ptr.downAt = performance.now(); ptr.downX = ptr.x; ptr.downY = ptr.y;
+          ptr.moved = 0; ptr.longDone = true;
+          eggLastX = p.x; eggLastY = p.y; eggTravel = 0;
+          if (inEggZone(p.x, p.y, 1.1)) {
+            S.eggWobbleStart = performance.now();
+            SFX.eggKnock();
+          }
+          return;
+        }
         const wasSleeping = S.sleeping; // 起こすタップかどうかを wake() の前に控える
         wake(performance.now());
         if (wasSleeping) {
@@ -1086,10 +1475,21 @@
         const nx = p.x, ny = p.y;
         if (ptr.down) ptr.moved += Math.hypot(nx - ptr.x, ny - ptr.y);
         ptr.x = nx; ptr.y = ny; ptr.hover = true;
+        if (!S.hatched && ptr.down) eggStrokeMove(performance.now(), nx, ny);
       });
       function ptrEnd(e) {
         const entry = pointers.get(e.pointerId);
         pointers.delete(e.pointerId);
+        if (!S.hatched) {
+          // 卵の間の指離しはタップ等として扱わない。孵化ゲージはここでも保存
+          if (pointers.size === 0) { ptr.down = false; eggLastX = eggLastY = null; saveGrowth(); }
+          return;
+        }
+        if (S.hatchingUntil && performance.now() < S.hatchingUntil && pointers.size === 0) {
+          // 孵化の瞬間にまだ触れていた指の離しで、誤って驚き等が発火しないようにする
+          ptr.down = false; stroking = false; petLastX = petLastY = null;
+          return;
+        }
         // ピンチ中に指が離れた：十分挟んでいたらバネ＋ボヨン音、そうでなければ静かに戻る
         if (pinch.active && pointers.size < 2) {
           pinch.active = false;
@@ -1197,6 +1597,29 @@
                （ポインタの比例ズレと目の位置ずれの根本対策） --- */
         const sr = stage.getBoundingClientRect();
         if (Math.abs(sr.width - W) > 1.5 || Math.abs(sr.height - H) > 1.5) layout();
+
+        /* --- 卵の間：卵だけを描く。空腹・さみしさ・眠気などは一切進めない ---
+           たまに小さく揺れて、内側からこもった小さな音がする。
+           75%を超えたら中の子の鳴き声が少しはっきり漏れる */
+        if (!S.hatched) {
+          if (!S.eggWobbleAt) S.eggWobbleAt = now + 3500 + Math.random() * 4500;
+          if (now > S.eggWobbleAt) {
+            S.eggWobbleStart = now;
+            S.eggWobbleAt = now + 4500 + Math.random() * 5500;
+            SFX.eggMuffle();
+          }
+          if (S.hatchProgress >= 0.75 && now > S.eggMuffleAt) {
+            S.eggMuffleAt = now + 6000 + Math.random() * 5000;
+            S.eggWobbleStart = now;
+            SFX.eggMuffle();
+          }
+          if (now - S.lastSaveAt > 15000) saveGrowth();
+          ectx.clearRect(0, 0, W, H);
+          drawEgg(now);
+          drawHand();
+          requestAnimationFrame(loop);
+          return;
+        }
 
         /* --- 育成の時間経過 ---
            空腹はゆっくり進み、さみしさは構われない時間で増える。
@@ -1501,6 +1924,7 @@
         }
 
         drawEyes(now);
+        drawShell(now);
         drawSnack(now);
         drawZzz(now);
         drawSweat(now);
