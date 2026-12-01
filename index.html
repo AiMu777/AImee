@@ -119,7 +119,17 @@
       const talkText = document.getElementById("talkText");
       const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-      /* ---------- サイズ ---------- */
+      /* ---------- サイズと座標変換 ----------
+         ポインタのズレ対策：
+         ・Canvas の表示サイズ（CSS px）と内部座標（W×H）を常に一致させる。
+           Safari はツールバーの開閉や回転で表示サイズだけが後から変わり、
+           古い W/H のままだと「中心から離れるほどズレる」比例ズレになるため、
+           メインループでも毎フレーム実寸を監視して追従する
+         ・タッチ座標は clientX − rect ではなく、要素自身のレイアウト座標
+           （offsetX / offsetY）を第一に使う。clientX はビジュアルビューポート
+           基準で、Safari 横向きではレイアウト座標とずれることがあるため。
+           offsetX が使えない環境では rect 換算に比率補正をかけて使う。
+           描画・撫で判定・視線はすべてこの toLocal の座標系で統一する */
       let W = 0, H = 0, DPR = 1;
       function layout() {
         const r = stage.getBoundingClientRect();
@@ -127,11 +137,25 @@
         DPR = Math.min(2, window.devicePixelRatio || 1);
         for (const cv of [eyeCv, handCv]) {
           cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+          cv.style.width = W + "px"; cv.style.height = H + "px";
         }
         ectx.setTransform(DPR, 0, 0, DPR, 0, 0);
         hctx.setTransform(DPR, 0, 0, DPR, 0, 0);
       }
+      // イベント座標 → Canvas 内部座標（描画・撫で判定と共通の変換）
+      function toLocal(e) {
+        const r = stage.getBoundingClientRect();
+        const sx = r.width > 0 ? W / r.width : 1;   // 表示と内部寸法の比率補正
+        const sy = r.height > 0 ? H / r.height : 1;
+        if (typeof e.offsetX === "number" && typeof e.offsetY === "number" &&
+            (e.target === stage || e.target === eyeCv || e.target === handCv)) {
+          return { x: e.offsetX * sx, y: e.offsetY * sy };
+        }
+        return { x: (e.clientX - r.left) * sx, y: (e.clientY - r.top) * sy };
+      }
       window.addEventListener("resize", layout);
+      window.addEventListener("orientationchange", () => setTimeout(layout, 60));
+      if (window.visualViewport) window.visualViewport.addEventListener("resize", layout);
       layout();
 
       /* ============================================================
@@ -283,6 +307,22 @@
           if (!sfxReady("chatter", 350)) return;
           speak({ n: 2, base: 700, rise: -0.5, stepDur: 0.08, gap: 0.03, type: "square", vol: 0.24, spread: 0.15 });
         },
+        ouch() {           // 連打・ポーク過多（>< の合図）：短く抗議する電子音
+          if (!sfxReady("ouch", 700)) return;
+          speak({ n: 2, base: 300, rise: -0.7, stepDur: 0.06, gap: 0.02, type: "square", vol: 0.30, spread: 0.08 });
+        },
+        heart() {          // ハートの瞬間：高く跳ねる短いフレーズ
+          if (!sfxReady("heart", 700)) return;
+          speak({ n: 3, base: 990, rise: 0.8, stepDur: 0.06, gap: 0.02, type: "square", vol: 0.28, spread: 0.22 });
+        },
+        lonely() {         // 寂しげ：小さく下がる独り言のようなフレーズ
+          if (!sfxReady("lonely", 5000)) return;
+          speak({ n: 2, base: 540, rise: -0.4, stepDur: 0.11, gap: 0.05, type: "triangle", vol: 0.18, spread: 0.10 });
+        },
+        wink() {           // ウインク：ごく短い1音節
+          if (!sfxReady("wink", 1200)) return;
+          speak({ n: 1, base: 840, rise: 0.3, stepDur: 0.05, gap: 0.02, type: "square", vol: 0.16, spread: 0.10 });
+        },
       };
 
       /* ============================================================
@@ -297,6 +337,11 @@
         bobY: 0,                     // 呼吸のような微かな上下
         tilt: 0, tiltT: 0,           // 撫で方向への傾き
         bounce: 0, bounceV: 0,       // 撫でリズムの小さな弾み（バネ物理）
+        round: 0, roundT: 0,         // 驚き：円に近い形への移行 0..1
+        heart: 0, heartT: 0,         // ハート型マスクへの移行 0..1
+        ouch: 0, ouchT: 0,           // >< ギュッと閉じへの移行 0..1
+        droop: 0, droopT: 0,         // 垂れ目（眠気・寂しさ）0..1
+        winkSide: 0,                 // ウインク中の目（-1 左 / 1 右 / 0 なし）
       };
       const S = {
         lastInteract: performance.now(),
@@ -318,6 +363,14 @@
         petVelX: 0, petSpeed: 0,     // 撫での速さ・横方向速度（平滑化）
         talkUntil: 0,                // お喋りフレーズが終わる時刻（目との連動用）
         talkEnv: 0,                  // お喋り中エンベロープ 0..1（補間）
+        heartUntil: 0,               // ハート型マスクの表示期限
+        ouchUntil: 0,                // >< 表示の期限
+        lonelyAt: 0,                 // 寂しげフレーズの最終再生時刻
+        winkAt: performance.now() + 5000, // 次の自発ウインク
+        winkStart: -1,               // ウインク開始時刻
+        zAt: 0,                      // 次の Zz 発生時刻
+        zList: [],                   // 浮かんでいる Z {born, x, y}
+        tapStreak: [],               // ポーク連打の検出用タップ時刻
       };
       const lerpK = (dt, speed) => 1 - Math.exp(-dt * speed); // フレームレート非依存の補間係数
 
@@ -349,18 +402,33 @@
           if (p >= 1) { S.blinkStart = -1; }
           else blinkDip = Math.sin(Math.PI * p);
         }
+        // ウインク：片目だけ短く閉じる（位相は時刻から計算）
+        let winkDip = 0;
+        if (S.winkStart > 0) {
+          const p = (now - S.winkStart) / 260;
+          if (p >= 1) { S.winkStart = -1; eye.winkSide = 0; }
+          else winkDip = Math.sin(Math.PI * p);
+        }
         const openNow = Math.max(0.04, eye.open * (1 - blinkDip * 0.96));
         const squint = eye.squint;
         // お喋り中：フレーズの盛り上がりで少し見開き、小さく弾む（音と目の同期）
         const talkPulse = S.talkEnv * (0.5 + 0.5 * Math.sin(now * 0.045));
         const talkBob = (Math.sin(now * 0.045) * 1.6 + Math.sin(now * 0.021) * 1.1) * S.talkEnv;
         // 細目（撫で）では縦が縮み、横がほんの少し広がる
-        const hScale = openNow * (1 - squint * 0.45) * eye.wide * (1 + 0.06 * talkPulse);
+        // 垂れ目（眠気・寂しさ）ではさらに縦が落ちて全体が少し下がる
+        const droop = eye.droop;
+        const hScale = openNow * (1 - squint * 0.45) * eye.wide * (1 + 0.06 * talkPulse) * (1 - droop * 0.22);
         const wScale = (1 + squint * 0.12) * (0.92 + 0.08 * eye.wide);
-        const ew = g.ew * wScale;
-        const eh = Math.max(3, g.eh * hScale);
+        let ew = g.ew * wScale;
+        let eh = Math.max(3, g.eh * hScale);
+        // 驚き：縦 pill から円に近い形へ（幅を広げ、高さを直径に寄せる）
+        if (eye.round > 0.001) {
+          const dia = g.ew * 2.05;
+          ew = ew + (dia - ew) * eye.round;
+          eh = eh + (dia - eh) * eye.round;
+        }
         const ox = eye.gx * g.ew * 0.55;
-        const oy = eye.gy * g.eh * 0.22 + eye.bobY + eye.bounce + talkBob;
+        const oy = eye.gy * g.eh * 0.22 + eye.bobY + eye.bounce + talkBob + droop * g.eh * 0.045;
         // 嬉しさが上がると、通常の細目から ∩ 型の嬉しい閉じ目へ移行する度合い
         const joyArc = Math.pow(Math.max(0, Math.min(1, (S.joy - 0.30) / 0.70)), 1.25);
         const cosT = Math.cos(eye.tilt), sinT = Math.sin(eye.tilt);
@@ -375,11 +443,14 @@
         for (const side of [-1, 1]) {
           const cxp = g.cx + side * g.gap + ox;
           const cyp = g.cy + oy;
-          const hw = ew / 2, hh = eh / 2;
+          // ウインク中はその目だけ縦を潰す
+          const ehS = (eye.winkSide === side) ? Math.max(3, eh * (1 - winkDip * 0.94)) : eh;
+          const hw = ew / 2, hh = ehS / 2;
           const r = Math.min(hw, hh); // pill の角丸半径
           // 格子は画面座標に固定（目が動いてもドット位置は揺れない）
-          // 探索範囲は ∩ 型アーチの分だけ少し広げる
-          const bw = Math.max(hw, g.ew * 0.62), bh = Math.max(hh, g.eh * 0.38);
+          // 探索範囲は ∩ 型アーチ／ハート／>< の分だけ少し広げる
+          const bw = Math.max(hw, g.ew * 0.62) * (1 + eye.heart * 0.25 + eye.ouch * 0.15);
+          const bh = Math.max(hh, g.eh * 0.38) * (1 + eye.ouch * 0.9 + eye.heart * 0.2);
           const x0 = Math.floor((cxp - bw - step) / step) * step;
           const x1 = cxp + bw + step;
           const y0 = Math.floor((cyp - bh - step) / step) * step;
@@ -405,6 +476,29 @@
                 const dArch = Math.max(Math.abs(ry - yc) - th / 2, Math.abs(rx - cxp) - aw);
                 d = d * (1 - joyArc) + dArch * joyArc;
               }
+              if (eye.heart > 0.001) {
+                // ハート型マスク：古典的なハート曲線 (u²+v²−1)³ − u²v³ < 0 の内側
+                const hs = hw * 1.02;
+                const u = (rx - cxp) / hs;
+                const v = (cyp - ry) / hs + 0.28; // 中心を少し上げて形を目に合わせる
+                const f = Math.pow(u * u + v * v - 1, 3) - u * u * Math.pow(v, 3);
+                const dHeart = f * hs * 0.42;
+                d = d * (1 - eye.heart) + dHeart * eye.heart;
+              }
+              if (eye.ouch > 0.001) {
+                // >< 型：内側（鼻側）へ尖る太いシェブロン帯
+                const dir = -side; // 尖る向き：左目は右へ、右目は左へ
+                const vx = cxp + dir * hw * 0.72, vy = cyp;
+                const tx = cxp - dir * hw * 0.95, ty1 = cyp - hh * 1.5, ty2 = cyp + hh * 1.5;
+                const dSeg = (ax, ay, bx, by) => {
+                  const abx = bx - ax, aby = by - ay;
+                  const tt = Math.max(0, Math.min(1, ((rx - ax) * abx + (ry - ay) * aby) / (abx * abx + aby * aby || 1)));
+                  return Math.hypot(rx - (ax + abx * tt), ry - (ay + aby * tt));
+                };
+                const thO = Math.max(4.5, g.eh * 0.11);
+                const dOuch = Math.min(dSeg(tx, ty1, vx, vy), dSeg(tx, ty2, vx, vy)) - thO / 2;
+                d = d * (1 - eye.ouch) + dOuch * eye.ouch;
+              }
               // 境界付近だけわずかに減光して、マスクの動きを滑らかに見せる
               const a = 0.5 - d / (dotR * 1.8);
               if (a <= 0) continue;
@@ -412,6 +506,45 @@
               ectx.beginPath();
               ectx.arc(x, y, dotR, 0, Math.PI * 2);
               ectx.fill();
+            }
+          }
+        }
+        ectx.globalAlpha = 1;
+      }
+
+      /* --- 眠気の「Zz」：ドットで描いた Z が目の上から浮かんで消える ---
+         5×5 のドット文字を、そのまま LED ドットとして点灯させる */
+      const Z_GLYPH = ["11111", "00010", "00100", "01000", "11111"];
+      function drawZzz(now) {
+        if (!S.zList.length) return;
+        const g = eyeGeom();
+        const step = Math.max(3.5, Math.min(8, Math.min(W, H) * 0.013));
+        ectx.fillStyle = CYAN;
+        S.zList = S.zList.filter(z => now - z.born < 3400);
+        for (const z of S.zList) {
+          const age = (now - z.born) / 3400;                 // 0..1
+          const fade = Math.sin(Math.PI * Math.min(1, age)); // ふわっと出て消える
+          if (fade <= 0.02) continue;
+          const riseY = age * g.eh * 0.55;                   // ゆっくり浮かび上がる
+          const driftX = age * g.ew * 0.35;
+          // 大きい Z と、少し遅れて続く小さい z の2段で「Zz」にする
+          const parts = [
+            { ox: 0, oy: 0, cell: step * 1.15, delay: 0 },
+            { ox: step * 7.2, oy: -step * 4.6, cell: step * 0.8, delay: 0.16 },
+          ];
+          for (const p of parts) {
+            const la = Math.max(0, Math.min(1, (age - p.delay) / Math.max(0.05, 1 - p.delay)));
+            const lf = Math.sin(Math.PI * la) * fade;
+            if (lf <= 0.03) continue;
+            const bx = z.x + p.ox + driftX, by = z.y + p.oy - riseY;
+            for (let row = 0; row < 5; row++) {
+              for (let col = 0; col < 5; col++) {
+                if (Z_GLYPH[row][col] !== "1") continue;
+                ectx.globalAlpha = Math.min(1, lf * 1.15);
+                ectx.beginPath();
+                ectx.arc(bx + col * p.cell, by + row * p.cell, p.cell * 0.34, 0, Math.PI * 2);
+                ectx.fill();
+              }
             }
           }
         }
@@ -499,9 +632,9 @@
       }
       stage.addEventListener("pointerdown", e => {
         ensureAudio();
-        const r = stage.getBoundingClientRect();
+        const p = toLocal(e);
         ptr.down = true; ptr.hover = true;
-        ptr.x = e.clientX - r.left; ptr.y = e.clientY - r.top;
+        ptr.x = p.x; ptr.y = p.y;
         ptr.downAt = performance.now(); ptr.downX = ptr.x; ptr.downY = ptr.y;
         ptr.moved = 0; ptr.longDone = false;
         petTravel = 0; petLastX = ptr.x; petLastY = ptr.y;
@@ -509,8 +642,8 @@
         S.justWoke = false;
       });
       stage.addEventListener("pointermove", e => {
-        const r = stage.getBoundingClientRect();
-        const nx = e.clientX - r.left, ny = e.clientY - r.top;
+        const p = toLocal(e);
+        const nx = p.x, ny = p.y;
         if (ptr.down) ptr.moved += Math.hypot(nx - ptr.x, ny - ptr.y);
         ptr.x = nx; ptr.y = ny; ptr.hover = true;
       });
@@ -518,11 +651,28 @@
         if (!ptr.down) return;
         ensureAudio(); // 指を離す操作でもアンロック／復帰を試みる（Safari対策）
         const now = performance.now();
+        const pEnd = toLocal(e); // 離した瞬間の座標で確定させる
+        ptr.x = pEnd.x; ptr.y = pEnd.y;
         const wasTap = now - ptr.downAt < 260 && ptr.moved < 14;
+        if (wasTap) {
+          // 連打・強いポークの検出：短時間に目のあたりを何度もつつくと「やめて」の合図
+          if (inEyeZone(ptr.x, ptr.y, 0.9)) {
+            S.tapStreak = S.tapStreak.filter(t => now - t < 1100);
+            S.tapStreak.push(now);
+            if (S.tapStreak.length >= 4) {
+              S.tapStreak = [];
+              S.ouchUntil = now + 800;
+              SFX.ouch();
+              wake(now);
+            }
+          } else S.tapStreak = [];
+        }
         if (wasTap && !ptr.longDone) {
           const isDouble = now - lastTapAt < 330 && Math.hypot(ptr.x - lastTapX, ptr.y - lastTapY) < 90;
           if (isDouble) {
             lastTapAt = 0;
+            S.heartUntil = now + 1100; // ダブルタップはハートで返す
+            SFX.heart();
             setTalkMode(!S.talkMode);
           } else {
             lastTapAt = now; lastTapX = ptr.x; lastTapY = ptr.y;
@@ -557,6 +707,12 @@
         const dt = Math.min(0.05, (now - prevNow) / 1000);
         prevNow = now;
 
+        /* --- 表示サイズの自己修復：Safari のツールバー開閉・回転で
+               stage の実寸が W/H とずれていたら即座に合わせ直す
+               （ポインタの比例ズレと目の位置ずれの根本対策） --- */
+        const sr = stage.getBoundingClientRect();
+        if (Math.abs(sr.width - W) > 1.5 || Math.abs(sr.height - H) > 1.5) layout();
+
         /* --- 長押し（目のあたり）で会話モード切替 --- */
         if (ptr.down && !ptr.longDone && now - ptr.downAt > 650 && ptr.moved < 22 && inEyeZone(ptr.downX, ptr.downY, 1.1)) {
           ptr.longDone = true;
@@ -588,9 +744,10 @@
         } else if (now - lastPetAt > 1200) {
           S.joy = Math.max(0, S.joy - dt * 0.30); // 余韻（約1.2秒）のあと、ゆっくり通常へ
         }
-        if (S.joy >= 0.99 && !S.joyPeakDone) { // 嬉しさ最大：跳ねる2音を1回だけ
+        if (S.joy >= 0.99 && !S.joyPeakDone) { // 嬉しさ最大：跳ねる2音＋ハートの目を1回だけ
           S.joyPeakDone = true;
           SFX.happy(true);
+          S.heartUntil = now + 1200;
         }
         if (S.joy < 0.35) { S.joyPeakDone = false; }
         if (!pettingNow) { S.petSpeed *= Math.exp(-dt * 4); S.petVelX *= Math.exp(-dt * 4); }
@@ -608,6 +765,15 @@
 
         /* --- 表情の寿命 --- */
         if (S.expr === "surprise" && now > S.exprUntil) { S.expr = "normal"; eye.wideT = 1; }
+        eye.roundT = S.expr === "surprise" ? 1 : 0;      // 驚きは円く見開く
+        eye.heartT = now < S.heartUntil ? 1 : 0;
+        eye.ouchT = now < S.ouchUntil ? 1 : 0;
+        // 垂れ目：眠気でとろーんと垂れ、眠くなる前の放置では寂しげに少し垂れる
+        const idleMs = now - S.lastInteract;
+        const lonely = (!S.sleeping && idleMs > 12000 && S.drowsy < 0.25)
+          ? Math.min(0.55, (idleMs - 12000) / 30000) : 0;
+        eye.droopT = Math.max(S.drowsy * 0.9, lonely);
+        if (lonely > 0.3 && now - S.lonelyAt > 45000) { S.lonelyAt = now; SFX.lonely(); }
 
         /* --- 眠気：放置で目が細くなり、やがて閉じる --- */
         const idleFor = now - S.lastInteract;
@@ -626,6 +792,21 @@
           S.blinkStart = now;
           S.blinkDur = 140 + S.drowsy * 260;
           S.blinkAt = now + (2400 + Math.random() * 3000) * (1 - S.drowsy * 0.45);
+        }
+
+        /* --- 自発ウインク：たまに片目だけ短く閉じる --- */
+        if (!S.sleeping && S.drowsy < 0.3 && S.blinkStart < 0 && now > S.winkAt) {
+          S.winkAt = now + 6000 + Math.random() * 9000;
+          S.winkStart = now;
+          eye.winkSide = Math.random() < 0.5 ? -1 : 1;
+          if (Math.random() < 0.4) SFX.wink();
+        }
+        /* --- 眠気の Zz：とろーんとしてきたら浮かび始め、睡眠中は定期的に出続ける --- */
+        if ((S.sleeping || S.drowsy > 0.45) && now > S.zAt) {
+          S.zAt = now + (S.sleeping ? 2100 : 3000) + Math.random() * 700;
+          const g = eyeGeom();
+          S.zList.push({ born: now, x: g.cx + g.gap + g.ew * 0.30, y: g.cy - g.eh * 0.72 });
+          if (S.zList.length > 3) S.zList.shift();
         }
 
         /* --- 視線：触れている指を見る。なければ生物っぽくゆらぐ --- */
@@ -657,6 +838,10 @@
         eye.wide += (eye.wideT - eye.wide) * lerpK(dt, 12);
         eye.squint += (eye.squintT - eye.squint) * lerpK(dt, 8);
         eye.tilt += (eye.tiltT - eye.tilt) * lerpK(dt, 7);
+        eye.round += (eye.roundT - eye.round) * lerpK(dt, 13);
+        eye.heart += (eye.heartT - eye.heart) * lerpK(dt, 9);
+        eye.ouch += (eye.ouchT - eye.ouch) * lerpK(dt, 16);
+        eye.droop += (eye.droopT - eye.droop) * lerpK(dt, 2.2);
         eye.bobY = reduceMotion ? 0 : Math.sin(now * 0.0016) * Math.min(W, H) * 0.006 * (1 - S.drowsy * 0.5);
 
         /* --- 会話モードの独り言（たまに） --- */
@@ -667,6 +852,7 @@
 
         stepType(now);
         drawEyes(now);
+        drawZzz(now);
         drawHand();
         requestAnimationFrame(loop);
       }
