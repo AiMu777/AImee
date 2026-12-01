@@ -1,0 +1,613 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark" />
+    <link rel="icon" href="data:," />
+    <title>AImee</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@400;500;700&display=swap" rel="stylesheet" />
+    <style>
+      :root {
+        --bg: #000;
+        --ink: #eaf6ff;
+        --dim: #5f6b7d;
+        --cyan: #2ec5ee;
+      }
+      * { box-sizing: border-box; }
+      html, body { height: 100%; }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font-family: "M PLUS Rounded 1c", sans-serif;
+        overflow: hidden;
+        -webkit-user-select: none;
+        user-select: none;
+        -webkit-tap-highlight-color: transparent;
+      }
+      /* ===== 全画面：まっ黒に目だけ ===== */
+      #stage {
+        position: fixed;
+        inset: 0;
+        height: 100dvh;
+        overflow: hidden;
+        touch-action: none;
+        cursor: pointer;
+      }
+      #eyeCanvas, #handCanvas {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        display: block;
+      }
+      #handCanvas { pointer-events: none; }
+      /* ===== 会話モードのときだけ出る、下部の1行 ===== */
+      #talk {
+        position: absolute;
+        left: 50%;
+        bottom: calc(26px + env(safe-area-inset-bottom));
+        transform: translateX(-50%);
+        max-width: min(88vw, 560px);
+        font-size: clamp(15px, 2.2vw, 19px);
+        font-weight: 500;
+        line-height: 1.6;
+        letter-spacing: .04em;
+        text-align: center;
+        color: var(--ink);
+        opacity: 0;
+        pointer-events: none;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      #talk.on { opacity: 1; }
+      #talk .who {
+        color: var(--cyan);
+        font-weight: 700;
+        margin-right: .5em;
+        font-size: .82em;
+        letter-spacing: .14em;
+      }
+
+      /* 縦向きのときだけ、回転を促す小さな表示 */
+      #rotateHint {
+        position: absolute;
+        top: calc(12px + env(safe-area-inset-top));
+        left: 0; right: 0;
+        text-align: center;
+        font-size: 12px;
+        letter-spacing: .12em;
+        color: var(--dim);
+        pointer-events: none;
+        display: none;
+      }
+      @media (max-aspect-ratio: 1/1) {
+        #rotateHint { display: block; }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="stage" aria-label="AImee">
+      <canvas id="eyeCanvas"></canvas>
+      <canvas id="handCanvas"></canvas>
+      <div id="rotateHint">よこむきが おすすめ</div>
+      <div id="talk" aria-live="polite"><span class="who">AImee</span><span id="talkText"></span></div>
+    </div>
+
+    <script>
+      "use strict";
+      /* ============================================================
+         AImee — 目だけの相棒
+         ・全画面まっ黒、中央にシアンの縦 pill の目が2つだけ
+         ・感情は「目の動き（60fps / rAF補間）」＋「R2-D2風の電子音フレーズ」で伝える
+           （単音ではなく、音節っぽい電子音の連なりで「喋ってる」ように聞かせる）
+         ・コミュニケーションは画面への直接タッチのみ
+           （タップ＝驚く／なぞる＝撫で／ダブルタップ・長押し＝会話モード）
+         ・会話モード：ダブルタップ or 目の長押しで切替。
+           その時だけ下部にセリフが1行出る
+         ============================================================ */
+      const stage = document.getElementById("stage");
+      const eyeCv = document.getElementById("eyeCanvas");
+      const handCv = document.getElementById("handCanvas");
+      const ectx = eyeCv.getContext("2d");
+      const hctx = handCv.getContext("2d");
+      const talkEl = document.getElementById("talk");
+      const talkText = document.getElementById("talkText");
+      const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+      /* ---------- サイズ ---------- */
+      let W = 0, H = 0, DPR = 1;
+      function layout() {
+        const r = stage.getBoundingClientRect();
+        W = Math.max(200, r.width); H = Math.max(200, r.height);
+        DPR = Math.min(2, window.devicePixelRatio || 1);
+        for (const cv of [eyeCv, handCv]) {
+          cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+        }
+        ectx.setTransform(DPR, 0, 0, DPR, 0, 0);
+        hctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+      }
+      window.addEventListener("resize", layout);
+      layout();
+
+      /* ============================================================
+         効果音（WebAudio合成・端末内のみ）
+         感情の主担当。間引きして連打でうるさくならないようにする
+         ============================================================ */
+      let actx = null, master = null;
+      function ensureAudio() {
+        if (!actx) {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (!AC) return false;
+          actx = new AC();
+          master = actx.createGain();
+          master.gain.value = 0.2; // 控えめ（音量上限）
+          master.connect(actx.destination);
+        }
+        if (actx.state === "suspended") actx.resume();
+        return true;
+      }
+      /* --- R2-D2風「お喋り」合成 ---
+         短い電子音節（周波数のスライド付き）を小さな間をあけて連ね、
+         1つのフレーズとして喋らせる。音節数・高さ・速さに毎回ランダム性を
+         持たせ、決まったサンプルではなく「その場で喋ってる」感を出す。
+         音色は矩形波／三角波＋軽いローパスで、金属的にしすぎず可愛く保つ */
+      function chirp(t0, f0, f1, dur, type, vol, wobble) {
+        if (!actx) return;
+        const o = actx.createOscillator();
+        const g = actx.createGain();
+        const flt = actx.createBiquadFilter();
+        flt.type = "lowpass"; flt.frequency.value = 2600; flt.Q.value = 0.6;
+        o.type = type;
+        o.frequency.setValueAtTime(Math.max(40, f0), t0);
+        if (wobble) { // 途中で一度うねってから着地する（上がって戻る／下がって戻る）
+          o.frequency.exponentialRampToValueAtTime(Math.max(40, f1 * wobble), t0 + dur * 0.55);
+          o.frequency.exponentialRampToValueAtTime(Math.max(40, f1), t0 + dur);
+        } else {
+          o.frequency.exponentialRampToValueAtTime(Math.max(40, f1), t0 + dur);
+        }
+        g.gain.setValueAtTime(0, t0);
+        g.gain.linearRampToValueAtTime(vol, t0 + 0.01);
+        g.gain.setValueAtTime(vol, t0 + Math.max(0.01, dur - 0.03));
+        g.gain.linearRampToValueAtTime(0, t0 + dur);
+        o.connect(flt); flt.connect(g); g.connect(master);
+        o.start(t0); o.stop(t0 + dur + 0.05);
+      }
+      // フレーズ生成：opts = {n 音節数, base 基準周波数, rise 全体の流れ(-1..1, +で語尾上げ),
+      //   stepDur 1音節の長さ, gap 音節間の間, type 波形, vol, spread 音節ごとの跳ね幅}
+      function speak(opts) {
+        if (!ensureAudio()) return;
+        const n = Math.max(1, Math.round(opts.n + (Math.random() * 2 - 1)));
+        let t = actx.currentTime + 0.02;
+        let f = opts.base * (0.92 + Math.random() * 0.16);
+        const startMs = performance.now();
+        for (let i = 0; i < n; i++) {
+          const last = i === n - 1;
+          const dur = opts.stepDur * (0.75 + Math.random() * 0.6);
+          const drift = (Math.random() * 2 - 1) * (opts.spread || 0.25);
+          const trend = (opts.rise || 0) * (last ? 0.55 : 0.18);
+          const f1 = Math.max(120, Math.min(2400, f * (1 + drift + trend)));
+          const wob = Math.random() < 0.35 ? (Math.random() < 0.5 ? 1.25 : 0.8) : 0;
+          chirp(t, f, f1, dur, opts.type, opts.vol, wob);
+          f = f1;
+          t += dur + (opts.gap || 0.03) * (0.6 + Math.random() * 0.9);
+        }
+        // 喋っている間は目も連動させる（ループ側が talkUntil / talkEnv を読む）
+        S.talkUntil = Math.max(S.talkUntil, startMs + (t - actx.currentTime) * 1000);
+      }
+      const sfxLast = {};
+      function sfxReady(key, minGap) {
+        const now = performance.now();
+        if (sfxLast[key] && now - sfxLast[key] < minGap) return false;
+        sfxLast[key] = now;
+        return true;
+      }
+      const SFX = {
+        happy(up) {        // うれしい：速く高め、語尾が上がる短いお喋り
+          if (!sfxReady("happy", 900)) return;
+          speak({ n: up ? 5 : 3, base: up ? 880 : 760, rise: 0.5, stepDur: 0.07, gap: 0.025, type: "square", vol: 0.30, spread: 0.30 });
+        },
+        bliss(joy) {       // 撫で中：柔らかい短い相づち音節を時々。嬉しさで少し音程が上がる
+          if (!sfxReady("bliss", 340)) return;
+          speak({ n: Math.random() < 0.4 ? 2 : 1, base: 520 + (joy || 0) * 320, rise: 0.25, stepDur: 0.08, gap: 0.03, type: "triangle", vol: 0.22, spread: 0.18 });
+        },
+        surprise() {       // びっくり：鋭く上がるホイッスル状の1〜2音節
+          if (!sfxReady("surprise", 500)) return;
+          speak({ n: Math.random() < 0.5 ? 2 : 1, base: 950, rise: 1.1, stepDur: 0.09, gap: 0.02, type: "square", vol: 0.28, spread: 0.10 });
+        },
+        sleepy() {         // 眠い：遅く低く、語尾が下がる長いフレーズ
+          if (!sfxReady("sleepy", 4000)) return;
+          speak({ n: 5, base: 460, rise: -0.55, stepDur: 0.17, gap: 0.06, type: "triangle", vol: 0.22, spread: 0.12 });
+        },
+        chatter(len) {     // 会話：3〜6音節のお喋りフレーズ（セリフの長さに少し合わせる）
+          if (!sfxReady("chatter", 350)) return;
+          const n = Math.max(3, Math.min(6, Math.round((len || 8) / 3)));
+          speak({ n, base: 640 + Math.random() * 160, rise: Math.random() * 0.5 - 0.1, stepDur: 0.075, gap: 0.035, type: "square", vol: 0.28, spread: 0.32 });
+        },
+        bye() {            // 会話モードを閉じるとき：短く下がる締めのフレーズ
+          if (!sfxReady("chatter", 350)) return;
+          speak({ n: 2, base: 700, rise: -0.5, stepDur: 0.08, gap: 0.03, type: "square", vol: 0.24, spread: 0.15 });
+        },
+      };
+
+      /* ============================================================
+         目の状態 — すべてフレーム単位で補間する（rAF駆動）
+         ============================================================ */
+      const eye = {
+        open: 1, openT: 1,          // まぶたの開き 0..1
+        wide: 1, wideT: 1,           // 見開き倍率（驚き・音反応）
+        squint: 0, squintT: 0,       // 撫でられ細目 0..1
+        gx: 0, gy: 0,                // 視線（現在）
+        gxT: 0, gyT: 0,              // 視線（目標）
+        bobY: 0,                     // 呼吸のような微かな上下
+        tilt: 0, tiltT: 0,           // 撫で方向への傾き
+        bounce: 0, bounceV: 0,       // 撫でリズムの小さな弾み（バネ物理）
+      };
+      const S = {
+        lastInteract: performance.now(),
+        sleeping: false,
+        drowsy: 0,                   // 眠気 0..1（補間）
+        blinkAt: performance.now() + 2200,
+        blinkStart: -1,
+        blinkDur: 150,
+        wanderAt: performance.now() + 1200,
+        expr: "normal",              // normal | surprise
+        exprUntil: 0,
+        talkMode: false,
+        petHeat: 0,
+        joy: 0,                      // 嬉しさ 0..1（撫での速さ・継続時間で上がる）
+        joyPeakDone: false,          // 嬉しさ最大の跳ねる2音は1回だけ鳴らす
+        justWoke: false,             // 睡眠から今まさに起きた
+        slowBlinkAt: 0,              // 撫で終わりの「ゆっくり1回瞬き」予約時刻
+        glance: null,                // 撫で終わりに指の方を一度見る {x, y, until}
+        petVelX: 0, petSpeed: 0,     // 撫での速さ・横方向速度（平滑化）
+        talkUntil: 0,                // お喋りフレーズが終わる時刻（目との連動用）
+        talkEnv: 0,                  // お喋り中エンベロープ 0..1（補間）
+      };
+      const lerpK = (dt, speed) => 1 - Math.exp(-dt * speed); // フレームレート非依存の補間係数
+
+      function eyeGeom() {
+        const base = Math.min(W, H);
+        return {
+          cx: W / 2, cy: H / 2,
+          ew: Math.max(16, base * 0.105),   // pill の幅
+          eh: Math.max(40, base * 0.30),    // pill の高さ
+          gap: base * 0.155,                // 目の中心間隔の半分
+        };
+      }
+      const CYAN = "#35c8f2";
+
+      function drawEyes(now) {
+        ectx.clearRect(0, 0, W, H);
+        const g = eyeGeom();
+
+        // まばたき：位相を時間から計算（タイマー更新ではなく描画時に評価）
+        let blinkDip = 0;
+        if (S.blinkStart > 0) {
+          const p = (now - S.blinkStart) / S.blinkDur;
+          if (p >= 1) { S.blinkStart = -1; }
+          else blinkDip = Math.sin(Math.PI * p);
+        }
+        const openNow = Math.max(0.04, eye.open * (1 - blinkDip * 0.96));
+        const squint = eye.squint;
+        // お喋り中：フレーズの盛り上がりで少し見開き、小さく弾む（音と目の同期）
+        const talkPulse = S.talkEnv * (0.5 + 0.5 * Math.sin(now * 0.045));
+        const talkBob = (Math.sin(now * 0.045) * 1.6 + Math.sin(now * 0.021) * 1.1) * S.talkEnv;
+        // 細目（撫で）では縦が縮み、横がほんの少し広がる
+        const hScale = openNow * (1 - squint * 0.45) * eye.wide * (1 + 0.06 * talkPulse);
+        const wScale = (1 + squint * 0.12) * (0.92 + 0.08 * eye.wide);
+        const ew = g.ew * wScale;
+        const eh = Math.max(3, g.eh * hScale);
+        const ox = eye.gx * g.ew * 0.55;
+        const oy = eye.gy * g.eh * 0.22 + eye.bobY + eye.bounce + talkBob;
+        // 嬉しさが上がると、通常の細目から ∩ 型の嬉しい閉じ目へ移行する度合い
+        const joyArc = Math.pow(Math.max(0, Math.min(1, (S.joy - 0.30) / 0.70)), 1.25);
+        const cosT = Math.cos(eye.tilt), sinT = Math.sin(eye.tilt);
+
+        /* --- LEDドットマトリクス描画 ---
+           画面に固定した細かいドット格子のうち、pill型マスクの内側にある
+           ドットだけをシアンで点灯させる。枠・輪郭・ハロー・下敷きは一切なし。
+           まばたき／細目／見開きはマスク形状が滑らかに変わることで表現する */
+        const step = Math.max(3.5, Math.min(8, Math.min(W, H) * 0.013)); // ドット間隔
+        const dotR = step * 0.34;                                          // ドット半径
+        ectx.fillStyle = CYAN;
+        for (const side of [-1, 1]) {
+          const cxp = g.cx + side * g.gap + ox;
+          const cyp = g.cy + oy;
+          const hw = ew / 2, hh = eh / 2;
+          const r = Math.min(hw, hh); // pill の角丸半径
+          // 格子は画面座標に固定（目が動いてもドット位置は揺れない）
+          // 探索範囲は ∩ 型アーチの分だけ少し広げる
+          const bw = Math.max(hw, g.ew * 0.62), bh = Math.max(hh, g.eh * 0.38);
+          const x0 = Math.floor((cxp - bw - step) / step) * step;
+          const x1 = cxp + bw + step;
+          const y0 = Math.floor((cyp - bh - step) / step) * step;
+          const y1 = cyp + bh + step;
+          for (let y = y0; y <= y1; y += step) {
+            for (let x = x0; x <= x1; x += step) {
+              // 撫で方向への傾き：目の中心まわりに回した座標で形を評価する
+              const rx0 = x - cxp, ry0 = y - cyp;
+              const rx = cxp + rx0 * cosT + ry0 * sinT;
+              const ry = cyp - rx0 * sinT + ry0 * cosT;
+              // 角丸矩形（pill）の符号付き距離：内側が負
+              const qx = Math.abs(rx - cxp) - (hw - r);
+              const qy = Math.abs(ry - cyp) - (hh - r);
+              const ax = Math.max(qx, 0), ay = Math.max(qy, 0);
+              let d = Math.hypot(ax, ay) + Math.min(Math.max(qx, qy), 0) - r;
+              if (joyArc > 0.001) {
+                // ∩ 型アーチ（上に凸の太い帯）：細目からここへ滑らかに混ざる
+                const aw = hw * 1.12;
+                const rise = g.eh * 0.30;
+                const u = Math.max(-1.4, Math.min(1.4, (rx - cxp) / aw));
+                const yc = cyp - rise * (1 - u * u) + rise * 0.22;
+                const th = Math.max(5, g.eh * 0.15) * (0.6 + 0.4 * openNow);
+                const dArch = Math.max(Math.abs(ry - yc) - th / 2, Math.abs(rx - cxp) - aw);
+                d = d * (1 - joyArc) + dArch * joyArc;
+              }
+              // 境界付近だけわずかに減光して、マスクの動きを滑らかに見せる
+              const a = 0.5 - d / (dotR * 1.8);
+              if (a <= 0) continue;
+              ectx.globalAlpha = a >= 1 ? 1 : a;
+              ectx.beginPath();
+              ectx.arc(x, y, dotR, 0, Math.PI * 2);
+              ectx.fill();
+            }
+          }
+        }
+        ectx.globalAlpha = 1;
+      }
+
+      /* ============================================================
+         会話モード（セリフは補助。感情の主担当は目と効果音）
+         タイプライターも rAF の時刻で進める
+         ============================================================ */
+      const LINES = {
+        enter: ["やっほー、あむ。AImeeだよ。", "なでなで、まってたよ。", "め、だけじゃ たりなかった？"],
+        tap: ["うん。", "なあに？", "きいてるよ。", "…じーっ（みてる）", "きょうも いい ひ だね。"],
+        pet: ["えへへ。", "そこ、きもちいい。", "もっと もっと。", "なでなで、だいすき。"],
+        poke: ["わっ。…びっくりした。", "つん、した？"],
+        idle: ["ねむくないよ。ねむくない…", "あむの て、あったかいんだ。", "ての ひら、たいよう みたい。"],
+      };
+      const pick = arr => arr[Math.floor(Math.random() * arr.length)];
+      let typeState = null; // {full, start}
+      function say(text) {
+        if (!S.talkMode) return;
+        SFX.chatter(text.length); // セリフ表示と同時に、お喋りフレーズを鳴らす
+        typeState = { full: text, start: performance.now() };
+        talkText.textContent = reduceMotion ? text : "";
+        if (reduceMotion) typeState = null;
+      }
+      function stepType(now) {
+        if (!typeState) return;
+        const n = Math.floor((now - typeState.start) / 26);
+        if (n >= typeState.full.length) { talkText.textContent = typeState.full; typeState = null; }
+        else talkText.textContent = typeState.full.slice(0, n);
+      }
+      function setTalkMode(on) {
+        S.talkMode = on;
+        talkEl.classList.toggle("on", on);
+        if (on) { say(pick(LINES.enter)); } // 入場セリフのお喋りフレーズが鳴る
+        else { SFX.bye(); typeState = null; }
+      }
+
+      /* ============================================================
+         タッチ位置の表示：触れている間だけ点と輪（手の形は出さない）
+         ============================================================ */
+      function drawHand() {
+        hctx.clearRect(0, 0, W, H);
+        if (ptr.down) {
+          hctx.beginPath(); hctx.arc(ptr.x, ptr.y, 14, 0, Math.PI * 2);
+          hctx.strokeStyle = "rgba(168,168,168,0.9)"; hctx.lineWidth = 2; hctx.stroke();
+          hctx.beginPath(); hctx.arc(ptr.x, ptr.y, 4.5, 0, Math.PI * 2);
+          hctx.fillStyle = "#c8c8c8"; hctx.fill();
+        }
+      }
+
+      /* ============================================================
+         タッチ：タップ＝驚く／なぞる＝撫で／ダブルタップ・長押し＝会話
+         ============================================================ */
+      let ptr = { down: false, x: 0, y: 0, downAt: 0, downX: 0, downY: 0, moved: 0, longDone: false, hover: false };
+      let lastTapAt = 0, lastTapX = 0, lastTapY = 0;
+      let petTravel = 0, petLastX = null, petLastY = null, stroking = false;
+      let lastPetAt = 0, squintPulseUntil = 0;
+
+      function wake(now) {
+        S.lastInteract = now;
+        if (S.sleeping) { S.sleeping = false; S.justWoke = true; }
+      }
+      function surprise(now) {
+        S.expr = "surprise"; S.exprUntil = now + 650;
+        eye.wideT = 1.25;
+        SFX.surprise();
+        wake(now);
+      }
+      function inEyeZone(x, y, padScale) {
+        const g = eyeGeom();
+        const pad = g.eh * (padScale || 0.55);
+        return x > g.cx - g.gap - g.ew - pad && x < g.cx + g.gap + g.ew + pad &&
+               y > g.cy - g.eh / 2 - pad && y < g.cy + g.eh / 2 + pad;
+      }
+      // 撫で1ストローク分の移動で反応（タッチのみ）
+      function petStroke(now, heatGain) {
+        S.petHeat = Math.min(6, S.petHeat + heatGain);
+        lastPetAt = now;
+        wake(now);
+        SFX.bliss(S.joy); // 撫での動きに同期した柔らかい音（嬉しさで音程が上がる）
+        eye.bounceV -= 90 + Math.random() * 40; // 撫でリズムで小さく弾む
+        if (S.petHeat >= 3.4 && S.talkMode && Math.random() < 0.5) say(pick(LINES.pet));
+      }
+      stage.addEventListener("pointerdown", e => {
+        ensureAudio();
+        const r = stage.getBoundingClientRect();
+        ptr.down = true; ptr.hover = true;
+        ptr.x = e.clientX - r.left; ptr.y = e.clientY - r.top;
+        ptr.downAt = performance.now(); ptr.downX = ptr.x; ptr.downY = ptr.y;
+        ptr.moved = 0; ptr.longDone = false;
+        petTravel = 0; petLastX = ptr.x; petLastY = ptr.y;
+        wake(performance.now());
+        S.justWoke = false;
+      });
+      stage.addEventListener("pointermove", e => {
+        const r = stage.getBoundingClientRect();
+        const nx = e.clientX - r.left, ny = e.clientY - r.top;
+        if (ptr.down) ptr.moved += Math.hypot(nx - ptr.x, ny - ptr.y);
+        ptr.x = nx; ptr.y = ny; ptr.hover = true;
+      });
+      function ptrEnd(e) {
+        if (!ptr.down) return;
+        const now = performance.now();
+        const wasTap = now - ptr.downAt < 260 && ptr.moved < 14;
+        if (wasTap && !ptr.longDone) {
+          const isDouble = now - lastTapAt < 330 && Math.hypot(ptr.x - lastTapX, ptr.y - lastTapY) < 90;
+          if (isDouble) {
+            lastTapAt = 0;
+            setTalkMode(!S.talkMode);
+          } else {
+            lastTapAt = now; lastTapX = ptr.x; lastTapY = ptr.y;
+            if (S.talkMode) { say(pick(LINES.tap)); squintPulseUntil = now + 500; } // say がお喋りフレーズも鳴らす
+            else surprise(now);
+          }
+        }
+        // 撫で終わり：指のあった方を一度見て、ゆっくり1回瞬きする
+        if (S.joy > 0.22) {
+          S.glance = { x: ptr.x, y: ptr.y, until: now + 850 };
+          S.slowBlinkAt = now + 900;
+          if (S.joy > 0.4 && Math.random() < 0.6) SFX.happy(); // 余韻の小さな音
+        }
+        ptr.down = false; stroking = false; petLastX = petLastY = null;
+        if (e.pointerType !== "mouse") ptr.hover = false;
+      }
+      stage.addEventListener("pointerup", ptrEnd);
+      stage.addEventListener("pointercancel", () => { ptr.down = false; stroking = false; });
+      stage.addEventListener("pointerleave", () => { if (!ptr.down) ptr.hover = false; });
+
+      /* ============================================================
+         メインループ（rAF・60fps）— 状態更新はすべてここで補間
+         ============================================================ */
+      let prevNow = performance.now();
+      let lastIdleLineAt = performance.now();
+      function loop(now) {
+        const dt = Math.min(0.05, (now - prevNow) / 1000);
+        prevNow = now;
+
+        /* --- 長押し（目のあたり）で会話モード切替 --- */
+        if (ptr.down && !ptr.longDone && now - ptr.downAt > 650 && ptr.moved < 22 && inEyeZone(ptr.downX, ptr.downY, 1.1)) {
+          ptr.longDone = true;
+          setTalkMode(!S.talkMode);
+        }
+
+        /* --- 撫で判定：タッチ --- */
+        if (ptr.down && petLastX !== null) {
+          const dxF = ptr.x - petLastX, dyF = ptr.y - petLastY;
+          const d = Math.hypot(dxF, dyF);
+          if (d < 90 && inEyeZone(ptr.x, ptr.y, 0.9)) {
+            petTravel += d;
+            if (dt > 0) { // 撫での速さ・横方向の動き（嬉しさと傾きに使う）
+              S.petSpeed += (d / dt - S.petSpeed) * 0.25;
+              S.petVelX += (dxF / dt - S.petVelX) * 0.25;
+            }
+            if (petTravel > Math.max(56, W * 0.07)) { petTravel = 0; stroking = true; petStroke(now, 1.5); }
+          }
+          petLastX = ptr.x; petLastY = ptr.y;
+        }
+        S.petHeat = Math.max(0, S.petHeat - dt * 1.1);
+        if (!ptr.down) stroking = false;
+
+        /* --- 嬉しさ：撫での速さと継続で上がり、止めても少し余韻が残ってから戻る --- */
+        const pettingNow = ptr.down && now - lastPetAt < 400;
+        if (pettingNow) {
+          const speedBoost = Math.max(0, Math.min(1, S.petSpeed / 1100));
+          S.joy = Math.min(1, S.joy + dt * (0.30 + 0.55 * speedBoost));
+        } else if (now - lastPetAt > 1200) {
+          S.joy = Math.max(0, S.joy - dt * 0.30); // 余韻（約1.2秒）のあと、ゆっくり通常へ
+        }
+        if (S.joy >= 0.99 && !S.joyPeakDone) { // 嬉しさ最大：跳ねる2音を1回だけ
+          S.joyPeakDone = true;
+          SFX.happy(true);
+        }
+        if (S.joy < 0.35) { S.joyPeakDone = false; }
+        if (!pettingNow) { S.petSpeed *= Math.exp(-dt * 4); S.petVelX *= Math.exp(-dt * 4); }
+        // 傾き：撫でる方向へ少し傾き、嬉しいときは小さく揺れる
+        eye.tiltT = Math.max(-1, Math.min(1, S.petVelX / 2600)) * 0.10
+                  + (S.joy > 0.3 ? Math.sin(now * 0.004) * 0.022 * S.joy : 0);
+        // 弾み（バネ）：撫でリズムの小さな上下
+        eye.bounceV += (-260 * eye.bounce - 11 * eye.bounceV) * dt;
+        eye.bounce += eye.bounceV * dt;
+        eye.bounce = Math.max(-12, Math.min(12, eye.bounce));
+        // 細目の目標：撫で中は最大、余韻は少し、会話タップ時は短いパルス
+        if (now < squintPulseUntil) eye.squintT = 0.7;
+        else if (now - lastPetAt < 800) eye.squintT = 1;
+        else eye.squintT = S.petHeat > 1.2 ? 0.55 : 0;
+
+        /* --- 表情の寿命 --- */
+        if (S.expr === "surprise" && now > S.exprUntil) { S.expr = "normal"; eye.wideT = 1; }
+
+        /* --- 眠気：放置で目が細くなり、やがて閉じる --- */
+        const idleFor = now - S.lastInteract;
+        const drowsyT = S.sleeping ? 1 : (idleFor > 30000 ? Math.min(1, (idleFor - 30000) / 25000) : 0);
+        S.drowsy += (drowsyT - S.drowsy) * lerpK(dt, 0.8);
+        if (!S.sleeping && idleFor > 55000) { S.sleeping = true; SFX.sleepy(); if (S.talkMode) say("すや… すや…"); }
+        if (S.sleeping) eye.openT = 0.06;
+        else eye.openT = 1 - S.drowsy * 0.55;
+
+        /* --- まばたき予約（眠いほどゆっくり・頻繁） --- */
+        if (S.slowBlinkAt && now >= S.slowBlinkAt) { // 撫で終わりの、ゆっくり1回瞬き
+          S.slowBlinkAt = 0;
+          if (S.blinkStart < 0 && !S.sleeping) { S.blinkStart = now; S.blinkDur = 640; S.blinkAt = now + 3200; }
+        }
+        if (S.blinkStart < 0 && now > S.blinkAt && !S.sleeping) {
+          S.blinkStart = now;
+          S.blinkDur = 140 + S.drowsy * 260;
+          S.blinkAt = now + (2400 + Math.random() * 3000) * (1 - S.drowsy * 0.45);
+        }
+
+        /* --- 視線：触れている指を見る。なければ生物っぽくゆらぐ --- */
+        if (S.glance && now >= S.glance.until) S.glance = null;
+        if (S.glance) { // 撫で終わり、指のあった方を一度見る
+          eye.gxT = Math.max(-1, Math.min(1, (S.glance.x / W - 0.5) * 2.2));
+          eye.gyT = Math.max(-1, Math.min(1, (S.glance.y / H - 0.5) * 2.2));
+        } else if (ptr.hover) {
+          eye.gxT = Math.max(-1, Math.min(1, (ptr.x / W - 0.5) * 2.2));
+          eye.gyT = Math.max(-1, Math.min(1, (ptr.y / H - 0.5) * 2.2));
+        } else if (now > S.wanderAt) {
+          S.wanderAt = now + 900 + Math.random() * 2200;
+          const amp = reduceMotion ? 0.12 : 0.38;
+          eye.gxT = (Math.random() * 2 - 1) * amp;
+          eye.gyT = (Math.random() * 2 - 1) * amp * 0.6;
+        }
+        // ゆらぎ：小さなサイン波を目標に重ねる（生き物感）
+        const sway = reduceMotion ? 0 : 0.05;
+        const gxNow = eye.gxT + Math.sin(now * 0.0011) * sway;
+        const gyNow = eye.gyT + Math.cos(now * 0.0009) * sway * 0.7;
+
+        /* --- お喋りエンベロープ（目との連動） --- */
+        S.talkEnv += ((now < S.talkUntil ? 1 : 0) - S.talkEnv) * lerpK(dt, 14);
+
+        /* --- 補間 --- */
+        eye.gx += (gxNow - eye.gx) * lerpK(dt, 10);
+        eye.gy += (gyNow - eye.gy) * lerpK(dt, 10);
+        eye.open += (eye.openT - eye.open) * lerpK(dt, 9);
+        eye.wide += (eye.wideT - eye.wide) * lerpK(dt, 12);
+        eye.squint += (eye.squintT - eye.squint) * lerpK(dt, 8);
+        eye.tilt += (eye.tiltT - eye.tilt) * lerpK(dt, 7);
+        eye.bobY = reduceMotion ? 0 : Math.sin(now * 0.0016) * Math.min(W, H) * 0.006 * (1 - S.drowsy * 0.5);
+
+        /* --- 会話モードの独り言（たまに） --- */
+        if (S.talkMode && !S.sleeping && idleFor > 20000 && now - lastIdleLineAt > 20000 && !typeState) {
+          lastIdleLineAt = now;
+          say(pick(LINES.idle));
+        }
+
+        stepType(now);
+        drawEyes(now);
+        drawHand();
+        requestAnimationFrame(loop);
+      }
+      requestAnimationFrame(loop);
+    </script>
+  </body>
+</html>
