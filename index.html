@@ -137,8 +137,45 @@
       /* ============================================================
          効果音（WebAudio合成・端末内のみ）
          感情の主担当。間引きして連打でうるさくならないようにする
+
+         Safari（特にiOS）対策を3重に入れてある：
+         1) AudioContext の resume は「running 以外なら毎回」再試行する
+            （iOS には suspended のほかに interrupted 状態がある。
+              初回タッチで移行し損ねても、次のタッチで必ず復帰させる）
+         2) iOS Safari の WebAudio は端末のサイレントスイッチで消音される。
+            無音の <audio> を再生するとオーディオセッションが「再生」
+            カテゴリに切り替わり、WebAudio も鳴るようになる（定番の回避策）
+         3) 無音バッファの再生でコンテキスト自体のアンロックも併用し、
+            スケジューリングは例外で止まらないよう保護する
          ============================================================ */
-      let actx = null, master = null;
+      let actx = null, master = null, sessionAudio = null;
+      function buildSilentWavUrl() {
+        // 0.25秒の無音WAVを実行時に組み立てて Blob URL 化する（外部ファイル不要）
+        const sr = 8000, len = Math.floor(sr * 0.25);
+        const buf = new ArrayBuffer(44 + len * 2);
+        const v = new DataView(buf);
+        const wstr = (off, s) => { for (let i = 0; i < s.length; i++) v.setUint8(off + i, s.charCodeAt(i)); };
+        wstr(0, "RIFF"); v.setUint32(4, 36 + len * 2, true); wstr(8, "WAVE");
+        wstr(12, "fmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+        v.setUint32(24, sr, true); v.setUint32(28, sr * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+        wstr(36, "data"); v.setUint32(40, len * 2, true);
+        // サンプルは全て 0 ＝ 無音
+        return URL.createObjectURL(new Blob([buf], { type: "audio/wav" }));
+      }
+      function unlockSilentSwitch() {
+        try {
+          if (!sessionAudio) {
+            sessionAudio = new Audio();
+            sessionAudio.src = buildSilentWavUrl();
+            sessionAudio.loop = true;
+            sessionAudio.setAttribute("playsinline", "");
+          }
+          if (sessionAudio.paused) {
+            const p = sessionAudio.play();
+            if (p && p.catch) p.catch(() => {});
+          }
+        } catch (e) { /* この回避策が使えない環境でも WebAudio 本体は止めない */ }
+      }
       function ensureAudio() {
         if (!actx) {
           const AC = window.AudioContext || window.webkitAudioContext;
@@ -147,10 +184,22 @@
           master = actx.createGain();
           master.gain.value = 0.2; // 控えめ（音量上限）
           master.connect(actx.destination);
+          // コンテキストのアンロック用に無音バッファを1回流す
+          try {
+            const b = actx.createBuffer(1, 1, 22050);
+            const s = actx.createBufferSource();
+            s.buffer = b; s.connect(master); s.start(0);
+          } catch (e) {}
         }
-        if (actx.state === "suspended") actx.resume();
+        unlockSilentSwitch();
+        if (actx.state !== "running") { // suspended / interrupted の両方から復帰を試みる
+          const p = actx.resume();
+          if (p && p.catch) p.catch(() => {});
+        }
         return true;
       }
+      // 診断用：音響まわりの状態を外から確認できるようにしておく
+      window.__aimeeAudio = { state: () => (actx ? actx.state : "none") };
       /* --- R2-D2風「お喋り」合成 ---
          短い電子音節（周波数のスライド付き）を小さな間をあけて連ね、
          1つのフレーズとして喋らせる。音節数・高さ・速さに毎回ランダム性を
@@ -181,23 +230,25 @@
       //   stepDur 1音節の長さ, gap 音節間の間, type 波形, vol, spread 音節ごとの跳ね幅}
       function speak(opts) {
         if (!ensureAudio()) return;
-        const n = Math.max(1, Math.round(opts.n + (Math.random() * 2 - 1)));
-        let t = actx.currentTime + 0.02;
-        let f = opts.base * (0.92 + Math.random() * 0.16);
-        const startMs = performance.now();
-        for (let i = 0; i < n; i++) {
-          const last = i === n - 1;
-          const dur = opts.stepDur * (0.75 + Math.random() * 0.6);
-          const drift = (Math.random() * 2 - 1) * (opts.spread || 0.25);
-          const trend = (opts.rise || 0) * (last ? 0.55 : 0.18);
-          const f1 = Math.max(120, Math.min(2400, f * (1 + drift + trend)));
-          const wob = Math.random() < 0.35 ? (Math.random() < 0.5 ? 1.25 : 0.8) : 0;
-          chirp(t, f, f1, dur, opts.type, opts.vol, wob);
-          f = f1;
-          t += dur + (opts.gap || 0.03) * (0.6 + Math.random() * 0.9);
-        }
-        // 喋っている間は目も連動させる（ループ側が talkUntil / talkEnv を読む）
-        S.talkUntil = Math.max(S.talkUntil, startMs + (t - actx.currentTime) * 1000);
+        try {
+          const n = Math.max(1, Math.round(opts.n + (Math.random() * 2 - 1)));
+          let t = actx.currentTime + 0.02;
+          let f = opts.base * (0.92 + Math.random() * 0.16);
+          const startMs = performance.now();
+          for (let i = 0; i < n; i++) {
+            const last = i === n - 1;
+            const dur = opts.stepDur * (0.75 + Math.random() * 0.6);
+            const drift = (Math.random() * 2 - 1) * (opts.spread || 0.25);
+            const trend = (opts.rise || 0) * (last ? 0.55 : 0.18);
+            const f1 = Math.max(120, Math.min(2400, f * (1 + drift + trend)));
+            const wob = Math.random() < 0.35 ? (Math.random() < 0.5 ? 1.25 : 0.8) : 0;
+            chirp(t, f, f1, dur, opts.type, opts.vol, wob);
+            f = f1;
+            t += dur + (opts.gap || 0.03) * (0.6 + Math.random() * 0.9);
+          }
+          // 喋っている間は目も連動させる（ループ側が talkUntil / talkEnv を読む）
+          S.talkUntil = Math.max(S.talkUntil, startMs + (t - actx.currentTime) * 1000);
+        } catch (e) { /* 音のスケジューリングで例外が出ても、目や操作は止めない */ }
       }
       const sfxLast = {};
       function sfxReady(key, minGap) {
@@ -271,12 +322,18 @@
       const lerpK = (dt, speed) => 1 - Math.exp(-dt * speed); // フレームレート非依存の補間係数
 
       function eyeGeom() {
+        // 基準は画面の短辺。横向きでは画面の広さに対して目が小さく
+        // 寄って見えるので、横向きのときだけさらに大きく・間隔も広げる。
+        // 縦向きは今までの大きさのまま
         const base = Math.min(W, H);
+        const land = W > H * 1.05;
+        const ks = land ? 1.22 : 1;  // 横向き：目の大きさ
+        const kg = land ? 1.45 : 1;  // 横向き：目の間隔
         return {
           cx: W / 2, cy: H / 2,
-          ew: Math.max(16, base * 0.105),   // pill の幅
-          eh: Math.max(40, base * 0.30),    // pill の高さ
-          gap: base * 0.155,                // 目の中心間隔の半分
+          ew: Math.max(20, base * 0.135 * ks),   // pill の幅
+          eh: Math.max(52, base * 0.38 * ks),    // pill の高さ
+          gap: base * 0.205 * kg,                // 目の中心間隔の半分
         };
       }
       const CYAN = "#35c8f2";
@@ -459,6 +516,7 @@
       });
       function ptrEnd(e) {
         if (!ptr.down) return;
+        ensureAudio(); // 指を離す操作でもアンロック／復帰を試みる（Safari対策）
         const now = performance.now();
         const wasTap = now - ptr.downAt < 260 && ptr.moved < 14;
         if (wasTap && !ptr.longDone) {
@@ -484,6 +542,11 @@
       stage.addEventListener("pointerup", ptrEnd);
       stage.addEventListener("pointercancel", () => { ptr.down = false; stroking = false; });
       stage.addEventListener("pointerleave", () => { if (!ptr.down) ptr.hover = false; });
+      /* 音のアンロック取りこぼし対策：ポインタ以外のジェスチャ経路でも
+         ensureAudio を呼び、画面に戻ってきたときも復帰を試みる */
+      stage.addEventListener("touchend", ensureAudio, { passive: true });
+      stage.addEventListener("click", ensureAudio);
+      document.addEventListener("visibilitychange", () => { if (!document.hidden && actx) ensureAudio(); });
 
       /* ============================================================
          メインループ（rAF・60fps）— 状態更新はすべてここで補間
