@@ -638,10 +638,10 @@
          2 成長期：細長く背が伸びる／エメラルド〜深いティール／少し低め
          3 大人の姿：少し幅広で落ち着く／温かいアンバー／一番低く穏やか */
       const STAGES = [
-        { ew: 0.86, eh: 0.64, gap: 0.86, color: [126, 216, 242], pitch: 1.34, sleepIdle: 17000, sleepFall: 34000 },
-        { ew: 1.00, eh: 1.00, gap: 1.00, color: [53, 200, 242], pitch: 1.00, sleepIdle: 30000, sleepFall: 55000 },
-        { ew: 0.88, eh: 1.13, gap: 1.02, color: [26, 191, 160], pitch: 0.88, sleepIdle: 36000, sleepFall: 65000 },
-        { ew: 1.16, eh: 0.92, gap: 1.06, color: [245, 168, 61], pitch: 0.76, sleepIdle: 45000, sleepFall: 78000 },
+        { ew: 0.86, eh: 0.64, gap: 0.86, color: [126, 216, 242], pitch: 1.34, sleepIdle: 45000, sleepFall: 100000 },
+        { ew: 1.00, eh: 1.00, gap: 1.00, color: [53, 200, 242], pitch: 1.00, sleepIdle: 85000, sleepFall: 160000 },
+        { ew: 0.88, eh: 1.13, gap: 1.02, color: [26, 191, 160], pitch: 0.88, sleepIdle: 100000, sleepFall: 185000 },
+        { ew: 1.16, eh: 0.92, gap: 1.06, color: [245, 168, 61], pitch: 0.76, sleepIdle: 125000, sleepFall: 220000 },
       ];
       const BOND_THRESHOLDS = [30, 95, 210]; // 次段階までの仲良し度（累積）
       function stageParams() {
@@ -1792,8 +1792,8 @@
         S.wasDizzy = now < S.dizzyUntil;
         // 垂れ目：眠気でとろーんと垂れ、眠くなる前の放置では寂しげに少し垂れる
         const idleMs = now - S.lastInteract;
-        const lonely = (!S.sleeping && idleMs > 12000 && S.drowsy < 0.25)
-          ? Math.min(0.55, (idleMs - 12000) / 30000) : 0;
+        const lonely = (!S.sleeping && idleMs > 30000 && S.drowsy < 0.25)
+          ? Math.min(0.55, (idleMs - 30000) / 90000) : 0; // 寂しげな垂れ目の段階も長めに取る
         const hungerDroop = (!S.sleeping && S.satiety < 0.35)
           ? (0.35 - S.satiety) / 0.35 * 0.55 : 0; // お腹が空くと力なく垂れる
         const sulkDroop = now < S.sulkUntil ? 0.3 : 0;
@@ -1803,7 +1803,7 @@
         /* --- 眠気：放置で目が細くなり、やがて閉じる --- */
         const idleFor = now - S.lastInteract;
         const stSleep = STAGES[S.stage]; // 小さい頃ほど早く眠くなる
-        const drowsyT = S.sleeping ? 1 : (idleFor > stSleep.sleepIdle ? Math.min(1, (idleFor - stSleep.sleepIdle) / 25000) : 0);
+        const drowsyT = S.sleeping ? 1 : (idleFor > stSleep.sleepIdle ? Math.min(1, (idleFor - stSleep.sleepIdle) / 65000) : 0); // 眠気の立ち上がりはゆっくり（ウトウト＋あくびの段階を長く取る）
         S.drowsy += (drowsyT - S.drowsy) * lerpK(dt, 0.8);
         if (!S.sleeping && idleFor > stSleep.sleepFall) { S.sleeping = true; SFX.sleepy(); saveGrowth(); }
         if (S.sleeping) eye.openT = 0.06;
