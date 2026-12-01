@@ -327,6 +327,36 @@
           if (!sfxReady("wink", 1200)) return;
           speak({ n: 1, base: 840, rise: 0.3, stepDur: 0.05, gap: 0.02, type: "square", vol: 0.16, spread: 0.10 });
         },
+        boyon() {          // ボヨン：二本指で挟んで離した瞬間。低めの音程がバネのように上下にうねる
+          if (!sfxReady("boyon", 800)) return;
+          if (!ensureAudio()) return;
+          try {
+            const t0 = actx.currentTime + 0.02;
+            const dur = 0.95;
+            const o = actx.createOscillator();
+            const g = actx.createGain();
+            const flt = actx.createBiquadFilter();
+            flt.type = "lowpass"; flt.frequency.value = 1400; flt.Q.value = 1.2;
+            o.type = "triangle";
+            // バネの減衰振動を周波数のうねりで表す：大きく上下→だんだん小さく
+            const pts = [
+              [0.00, 150], [0.07, 82], [0.18, 265], [0.30, 118],
+              [0.42, 232], [0.54, 142], [0.65, 205], [0.76, 162],
+              [0.86, 188], [0.95, 175],
+            ];
+            o.frequency.setValueAtTime(pts[0][1], t0);
+            for (let i = 1; i < pts.length; i++) {
+              o.frequency.exponentialRampToValueAtTime(pts[i][1], t0 + pts[i][0]);
+            }
+            g.gain.setValueAtTime(0, t0);
+            g.gain.linearRampToValueAtTime(0.34, t0 + 0.02);
+            g.gain.setValueAtTime(0.34, t0 + dur * 0.55);
+            g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+            o.connect(flt); flt.connect(g); g.connect(master);
+            o.start(t0); o.stop(t0 + dur + 0.05);
+            S.talkUntil = Math.max(S.talkUntil, performance.now() + 300);
+          } catch (e) { /* 音が出なくても目の弾みは止めない */ }
+        },
       };
 
       /* ============================================================
@@ -378,6 +408,16 @@
         tapStreak: [],               // ポーク連打の検出用タップ時刻
       };
       const lerpK = (dt, speed) => 1 - Math.exp(-dt * speed); // フレームレート非依存の補間係数
+      /* --- 二本指ピンチ（挟む→ボヨン） ---
+         active: 2本指で挟んでいる最中 / raw: 指間距離から求めた潰れ目標 0..1
+         smooth: 実際に描画へ効く潰れ量（ゆっくり追従。バネ中は負にもなる）
+         springOn: 離した後のバネ物理中（springX/springV を積分する） */
+      const pinch = {
+        active: false, startDist: 0, raw: 0, smooth: 0,
+        springOn: false, springX: 0, springV: 0, springAt: 0,
+      };
+      const pointers = new Map(); // pointerId -> {x, y}（最大2本まで保持）
+      let gestureHadTwo = false;  // このジェスチャで一度でも2本指になったか（全指が離れるまでタップ/撫で扱いを抑止）
 
       function eyeGeom() {
         // 基準は画面の短辺。横向きでは画面の広さに対して目が小さく
@@ -432,6 +472,12 @@
           ew = ew + (dia - ew) * eye.round;
           eh = eh + (dia - eh) * eye.round;
         }
+        // ピンチの潰れ：横に潰れ、体積保存っぽく縦が少し伸び、両目は内側へ寄る
+        // （バネ中は smooth が負になり、逆に横へ伸びて行き過ぎる＝ボヨンのオーバーシュート）
+        const pinchSq = Math.max(-0.6, Math.min(1, pinch.smooth));
+        ew *= (1 - pinchSq * 0.55);
+        eh *= (1 + pinchSq * 0.28);
+        const gapEff = g.gap * (1 - pinchSq * 0.42);
         const ox = eye.gx * g.ew * 0.55;
         const oy = eye.gy * g.eh * 0.22 + eye.bobY + eye.bounce + talkBob + droop * g.eh * 0.045;
         // 嬉しさが上がると、通常の細目から ∩ 型の嬉しい閉じ目へ移行する度合い
@@ -446,7 +492,7 @@
         const dotR = step * 0.34;                                          // ドット半径
         ectx.fillStyle = CYAN;
         for (const side of [-1, 1]) {
-          const cxp = g.cx + side * g.gap + ox;
+          const cxp = g.cx + side * gapEff + ox;
           const cyp = g.cy + oy;
           // ウインク中はその目だけ縦を潰す
           const ehS = (eye.winkSide === side) ? Math.max(3, eh * (1 - winkDip * 0.94)) : eh;
@@ -614,11 +660,16 @@
          ============================================================ */
       function drawHand() {
         hctx.clearRect(0, 0, W, H);
-        if (ptr.down) {
-          hctx.beginPath(); hctx.arc(ptr.x, ptr.y, 14, 0, Math.PI * 2);
+        const drawMark = (x, y) => {
+          hctx.beginPath(); hctx.arc(x, y, 14, 0, Math.PI * 2);
           hctx.strokeStyle = "rgba(168,168,168,0.9)"; hctx.lineWidth = 2; hctx.stroke();
-          hctx.beginPath(); hctx.arc(ptr.x, ptr.y, 4.5, 0, Math.PI * 2);
+          hctx.beginPath(); hctx.arc(x, y, 4.5, 0, Math.PI * 2);
           hctx.fillStyle = "#c8c8c8"; hctx.fill();
+        };
+        if (pointers.size) {
+          for (const p of pointers.values()) drawMark(p.x, p.y);
+        } else if (ptr.down) {
+          drawMark(ptr.x, ptr.y);
         }
       }
 
@@ -655,26 +706,68 @@
         eye.bounceV -= 90 + Math.random() * 40; // 撫でリズムで小さく弾む
         if (S.petHeat >= 3.4 && S.talkMode && Math.random() < 0.5) say(pick(LINES.pet));
       }
+      function pinchDist() {
+        const pts = [...pointers.values()];
+        return pts.length >= 2 ? Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) : 0;
+      }
+      function updatePinchRaw() {
+        if (!pinch.active || pinch.startDist <= 0) return;
+        const d = pinchDist();
+        // 指間距離が縮んだ割合で潰れる（開始距離の55%まで縮めると最大）
+        pinch.raw = Math.max(0, Math.min(1, (pinch.startDist - d) / Math.max(120, pinch.startDist * 0.55)));
+      }
       stage.addEventListener("pointerdown", e => {
         ensureAudio();
         const p = toLocal(e);
+        if (pointers.size >= 2 && !pointers.has(e.pointerId)) return; // 保持は2本まで
+        pointers.set(e.pointerId, { x: p.x, y: p.y });
+        const wasSleeping = S.sleeping; // 起こすタップかどうかを wake() の前に控える
+        wake(performance.now());
+        if (wasSleeping) SFX.wakeUp(); // 起こした瞬間（指が触れた時点）に起床フレーズを発火
+        S.justWoke = false;
+        if (pointers.size === 2) {
+          // 二本指になった：ピンチ開始。単指のタップ/撫で/長押しはこのジェスチャでは無効化
+          gestureHadTwo = true;
+          pinch.active = true; pinch.springOn = false;
+          pinch.startDist = pinchDist(); pinch.raw = 0;
+          stroking = false; petLastX = petLastY = null; ptr.longDone = true;
+          return;
+        }
         ptr.down = true; ptr.hover = true;
         ptr.x = p.x; ptr.y = p.y;
         ptr.downAt = performance.now(); ptr.downX = ptr.x; ptr.downY = ptr.y;
         ptr.moved = 0; ptr.longDone = false;
         petTravel = 0; petLastX = ptr.x; petLastY = ptr.y;
-        const wasSleeping = S.sleeping; // 起こすタップかどうかを wake() の前に控える
-        wake(performance.now());
-        if (wasSleeping) SFX.wakeUp(); // 起こした瞬間（指が触れた時点）に起床フレーズを発火
-        S.justWoke = false;
       });
       stage.addEventListener("pointermove", e => {
         const p = toLocal(e);
+        const entry = pointers.get(e.pointerId);
+        if (entry) { entry.x = p.x; entry.y = p.y; }
+        if (pinch.active) { updatePinchRaw(); return; }
         const nx = p.x, ny = p.y;
         if (ptr.down) ptr.moved += Math.hypot(nx - ptr.x, ny - ptr.y);
         ptr.x = nx; ptr.y = ny; ptr.hover = true;
       });
       function ptrEnd(e) {
+        const entry = pointers.get(e.pointerId);
+        pointers.delete(e.pointerId);
+        // ピンチ中に指が離れた：十分挟んでいたらバネ＋ボヨン音、そうでなければ静かに戻る
+        if (pinch.active && pointers.size < 2) {
+          pinch.active = false;
+          if (pinch.smooth > 0.35) {
+            pinch.springOn = true;
+            pinch.springX = pinch.smooth; pinch.springV = 0;
+            pinch.springAt = performance.now();
+            SFX.boyon();
+            wake(performance.now());
+          }
+          pinch.raw = 0;
+        }
+        if (gestureHadTwo) {
+          // 二本指ジェスチャの離しはタップ等として扱わない。全指が離れたら通常へ戻す
+          if (pointers.size === 0) { gestureHadTwo = false; ptr.down = false; stroking = false; petLastX = petLastY = null; }
+          return;
+        }
         if (!ptr.down) return;
         ensureAudio(); // 指を離す操作でもアンロック／復帰を試みる（Safari対策）
         const now = performance.now();
@@ -717,7 +810,11 @@
         if (e.pointerType !== "mouse") ptr.hover = false;
       }
       stage.addEventListener("pointerup", ptrEnd);
-      stage.addEventListener("pointercancel", () => { ptr.down = false; stroking = false; });
+      stage.addEventListener("pointercancel", e => {
+        pointers.delete(e.pointerId);
+        if (pinch.active && pointers.size < 2) { pinch.active = false; pinch.raw = 0; }
+        if (pointers.size === 0) { gestureHadTwo = false; ptr.down = false; stroking = false; }
+      });
       stage.addEventListener("pointerleave", () => { if (!ptr.down) ptr.hover = false; });
       /* 音のアンロック取りこぼし対策：ポインタ以外のジェスチャ経路でも
          ensureAudio を呼び、画面に戻ってきたときも復帰を試みる */
@@ -740,14 +837,31 @@
         const sr = stage.getBoundingClientRect();
         if (Math.abs(sr.width - W) > 1.5 || Math.abs(sr.height - H) > 1.5) layout();
 
+        /* --- ピンチの潰れ量：挟んでいる間は目標へゆっくり追従（気持ちいい遅れ）、
+               離した後はバネ物理で行き過ぎ→戻り→小さく揺れる（約0.8〜1.2秒で減衰） --- */
+        if (pinch.active) {
+          pinch.smooth += (pinch.raw - pinch.smooth) * lerpK(dt, 6.5);
+        } else if (pinch.springOn) {
+          const k = 190, c = 6.2; // 減衰不足のバネ＝オーバーシュートする設定
+          pinch.springV += (-k * pinch.springX - c * pinch.springV) * dt;
+          pinch.springX += pinch.springV * dt;
+          pinch.smooth = pinch.springX;
+          if ((Math.abs(pinch.springX) < 0.006 && Math.abs(pinch.springV) < 0.06) || now - pinch.springAt > 1600) {
+            pinch.springOn = false; pinch.springX = 0; pinch.springV = 0; pinch.smooth = 0;
+          }
+        } else if (pinch.smooth !== 0) {
+          pinch.smooth += (0 - pinch.smooth) * lerpK(dt, 10); // 少しだけ挟んで離した時は静かに戻る
+          if (Math.abs(pinch.smooth) < 0.004) pinch.smooth = 0;
+        }
+
         /* --- 長押し（目のあたり）で会話モード切替 --- */
-        if (ptr.down && !ptr.longDone && now - ptr.downAt > 650 && ptr.moved < 22 && inEyeZone(ptr.downX, ptr.downY, 1.1)) {
+        if (!gestureHadTwo && ptr.down && !ptr.longDone && now - ptr.downAt > 650 && ptr.moved < 22 && inEyeZone(ptr.downX, ptr.downY, 1.1)) {
           ptr.longDone = true;
           setTalkMode(!S.talkMode);
         }
 
         /* --- 撫で判定：タッチ --- */
-        if (ptr.down && petLastX !== null) {
+        if (!gestureHadTwo && ptr.down && petLastX !== null) {
           const dxF = ptr.x - petLastX, dyF = ptr.y - petLastY;
           const d = Math.hypot(dxF, dyF);
           if (d < 90 && inEyeZone(ptr.x, ptr.y, 0.9)) {
@@ -855,7 +969,12 @@
 
         /* --- 視線：触れている指を見る。なければ生物っぽくゆらぐ --- */
         if (S.glance && now >= S.glance.until) S.glance = null;
-        if (S.glance) { // 撫で終わり、指のあった方を一度見る
+        if (pinch.active && pointers.size >= 2) { // 挟まれ中は二本指の中点を見る
+          const pts = [...pointers.values()];
+          const mx = (pts[0].x + pts[1].x) / 2, my = (pts[0].y + pts[1].y) / 2;
+          eye.gxT = Math.max(-1, Math.min(1, (mx / W - 0.5) * 2.2));
+          eye.gyT = Math.max(-1, Math.min(1, (my / H - 0.5) * 2.2));
+        } else if (S.glance) { // 撫で終わり、指のあった方を一度見る
           eye.gxT = Math.max(-1, Math.min(1, (S.glance.x / W - 0.5) * 2.2));
           eye.gyT = Math.max(-1, Math.min(1, (S.glance.y / H - 0.5) * 2.2));
         } else if (ptr.hover) {
