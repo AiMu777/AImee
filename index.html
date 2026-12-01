@@ -56,7 +56,7 @@
       <canvas id="eyeCanvas"></canvas>
       <canvas id="handCanvas"></canvas>
     </div>
-    <p class="sr-only">AImeeは、黒い画面にドットの目だけが浮かぶ相棒キャラクターです。はじめてのときはドットの卵が表示され、卵をなで続けるとヒビが入って、生まれた子の目の色は20色の中からランダムに決まります。タップで起こし、目の上をなでると喜び、画面の下の方をタップするとごはんを食べます。世話をすると少しずつ成長して、目の色や形、声の高さが変わっていきます。</p>
+    <p class="sr-only">AImeeは、黒い画面にドットの目だけが浮かぶ相棒キャラクターです。はじめてのときはドットの卵が表示され、卵をなで続けるとヒビが入って、生まれた子の目の色は20色の中からランダムに決まります。タップで起こし、目の上をなでると喜び、画面の下の方をタップするとごはんを食べます。世話をすると少しずつ成長して、目の色や形、声の高さが変わっていきます。はじめて遊ぶときは、半透明のお手本の指が、なで方やごはんのあげ方を文字なしで実演します。</p>
 
     <script>
       "use strict";
@@ -88,6 +88,15 @@
            淡く→基準→深く→温かみ、と変化する。既存の保存済みユーザーは
            従来のシアン系の色のまま（レガシー扱いで壊さない）。卵の間は
            空腹・さみしさは進まない
+         ・お手本チュートリアル（文字は一切出さない・パントマイム方式）：
+           孵化直後に1回だけ、半透明のゴーストの指が「撫で→ごはん→ピンチ→
+           タップ」を実演する。各ステップは実演→AImeeの反応→ユーザーが
+           真似したら成功音＋次へ。真似が来なければ数秒で実演を繰り返し、
+           ユーザーが自由に触り始めたら邪魔をせず終了する。卵を放置すると
+           ゴーストがさする実演でヒントを出す。各ジェスチャーの発見済みは
+           localStorage に記録し、未発見のものだけアイドル時にたまに短い
+           お手本ヒントを出す。旧来の保存ユーザーは全て発見済み扱いで、
+           チュートリアルもヒントも出さない
          ============================================================ */
       const stage = document.getElementById("stage");
       const eyeCv = document.getElementById("eyeCanvas");
@@ -563,6 +572,11 @@
         eggMuffleAt: 0,              // 次に内側からこもった音を出す時刻
         shellParts: [],              // 孵化時に飛ぶ殻の破片ドット
         hatchingUntil: 0,            // 孵化演出の期限
+        // --- お手本チュートリアル／発見フラグ ---
+        disc: null,                  // ジェスチャー発見フラグ {pet, feed, pinch, spin, dtap, long}（loadGrowth で初期化）
+        lastTouchAt: performance.now(), // 最後にユーザーが触れた時刻（卵ヒントの放置判定）
+        hintAt: 0,                   // 次にお手本ヒントを出してよい時刻
+        eggHintAt: 0,                // 卵ヒントを最後に出した時刻（0 = まだ）
       };
       /* ===== 孵化カラー：20色パレット =====
          通常色17色＋特別色3色（金・虹・白）。特別色は低確率。
@@ -679,6 +693,7 @@
             stage: S.stage, bond: S.bond, satiety: S.satiety,
             loneliness: S.loneliness, lastSeen: Date.now(),
             hatched: S.hatched, hatchProgress: S.hatchProgress, colorId: S.colorId,
+            disc: S.disc,
           }));
         } catch (e) { /* 保存できない環境でも遊びは続ける */ }
       }
@@ -686,12 +701,21 @@
         try {
           const raw = localStorage.getItem(SAVE_KEY);
           if (!raw) {
-            // 保存データがない初回：卵から始める
+            // 保存データがない初回：卵から始める（ジェスチャーは全て未発見）
             S.hatched = false; S.hatchProgress = 0; S.colorId = -1; S.legacyColor = false;
+            S.disc = { pet: false, feed: false, pinch: false, spin: false, dtap: false, long: false };
             return;
           }
           const d = JSON.parse(raw);
           if (!d) return;
+          // 発見フラグの復元：この機能より前の保存には disc が無い。
+          // その場合は「すでに使いこなしている」扱いにして全て発見済みにし、
+          // チュートリアルもヒントも出さない
+          if (d.disc && typeof d.disc === "object") {
+            S.disc = { pet: !!d.disc.pet, feed: !!d.disc.feed, pinch: !!d.disc.pinch, spin: !!d.disc.spin, dtap: !!d.disc.dtap, long: !!d.disc.long };
+          } else {
+            S.disc = { pet: true, feed: true, pinch: true, spin: true, dtap: true, long: true };
+          }
           // 卵まわりの復元：この機能より前の保存には hatched / colorId が無い。
           // その場合は「もう生まれている・色は従来のシアン系のまま」として扱う
           if ("hatched" in d) {
@@ -718,6 +742,8 @@
         } catch (e) {}
       }
       loadGrowth();
+      if (!S.disc) S.disc = { pet: true, feed: true, pinch: true, spin: true, dtap: true, long: true }; // 復元できなかった場合の安全側（ヒントを出さない）
+      S.hintAt = performance.now() + 30000; // お手本ヒントは開いてしばらくしてから
       function addBond(amount, now) {
         if (S.stage >= 3) { S.bond += amount; return; }
         S.bond += amount;
@@ -1017,7 +1043,7 @@
         // 視線はおやつへ（ループ側でも寄せるが、描画位置と同期させる目安）
         if (age < RISE) { eye.gxT = Math.max(-0.4, Math.min(0.4, (x / W - 0.5) * 2)); eye.gyT = 0.85; }
       }
-      function feed(now) {
+      function feed(now, fromDemo) {
         if (S.snack || now < S.munchUntil) return;
         if (S.sleeping) return;
         const hungerBefore = 1 - S.satiety;
@@ -1029,6 +1055,7 @@
         setTimeout(() => { try { SFX.munch(); } catch (e) {} }, 560);
         wake(now);
         saveGrowth();
+        if (!fromDemo) { discover("feed"); tutGesture("feed", now); } // ユーザー自身のごはんだけ発見扱い
       }
 
       /* ============================================================
@@ -1230,6 +1257,8 @@
         S.heartUntil = now + 1200;
         spawnShell(now);
         SFX.hatch();
+        TUT.pendingAt = now + 2800; // 孵化のお祝いが落ち着いたら、お手本チュートリアルを1回だけ流す
+        S.hintAt = now + 120000;    // チュートリアルの間はヒントを出さない
         saveGrowth();
       }
 
@@ -1351,6 +1380,22 @@
         } else if (ptr.down) {
           drawMark(ptr.x, ptr.y);
         }
+        // お手本ゴースト：本物の指と同じ点＋輪だが、少し淡く出して区別する
+        if (ghost.on && ghost.alpha > 0.02) {
+          const gm = (x, y, press) => {
+            const a = ghost.alpha;
+            if (ghost.hold > 0) { // 長押しの実演：輪がゆっくり広がって「押し続ける」ことを示す
+              hctx.beginPath(); hctx.arc(x, y, 15 + ghost.hold * 17, 0, Math.PI * 2);
+              hctx.strokeStyle = `rgba(168,168,168,${0.45 * a * (1 - ghost.hold * 0.5)})`; hctx.lineWidth = 2; hctx.stroke();
+            }
+            hctx.beginPath(); hctx.arc(x, y, 14 - press * 3, 0, Math.PI * 2);
+            hctx.strokeStyle = `rgba(168,168,168,${0.55 * a})`; hctx.lineWidth = 2; hctx.stroke();
+            hctx.beginPath(); hctx.arc(x, y, 4.5, 0, Math.PI * 2);
+            hctx.fillStyle = `rgba(200,200,200,${0.5 * a})`; hctx.fill();
+          };
+          gm(ghost.x, ghost.y, ghost.press);
+          if (ghost.two) gm(ghost.x2, ghost.y2, ghost.press2);
+        }
       }
 
       /* ============================================================
@@ -1416,6 +1461,7 @@
         SFX.bliss(S.joy); // 撫での動きに同期した柔らかい音（嬉しさで音程が上がる）
         eye.bounceV -= 90 + Math.random() * 40; // 撫でリズムで小さく弾む
         if (S.petHeat >= 3.4 && S.talkMode && Math.random() < 0.5) SFX.chatter(6 + Math.random() * 6);
+        discover("pet"); tutGesture("pet", now);
       }
       function pinchDist() {
         const pts = [...pointers.values()];
@@ -1429,6 +1475,8 @@
       }
       stage.addEventListener("pointerdown", e => {
         ensureAudio();
+        S.lastTouchAt = performance.now();
+        onUserTouchStart(); // 実演中に触られたらゴーストは退く（チュートリアルは真似の番へ）
         const p = toLocal(e);
         if (pointers.size >= 2 && !pointers.has(e.pointerId)) return; // 保持は2本まで
         pointers.set(e.pointerId, { x: p.x, y: p.y });
@@ -1509,6 +1557,7 @@
             wake(performance.now());
             addBond(2.5, performance.now()); // 一緒に遊んだ
             S.loneliness = Math.max(0, S.loneliness - 0.06);
+            discover("pinch"); tutGesture("pinch", performance.now());
           }
           pinch.raw = 0;
         }
@@ -1551,10 +1600,12 @@
             spawnSweat(now);
             SFX.panic();
             wake(now);
+            discover("dtap"); tutGesture("dtap", now);
           } else {
             lastTapAt = now; lastTapX = ptr.x; lastTapY = ptr.y;
             if (S.talkMode) { SFX.chatter(6 + Math.random() * 6); squintPulseUntil = now + 500; } // お喋りフレーズで返す
             else surprise(now);
+            tutGesture("tap", now);
           }
         }
         // 撫で終わり：指のあった方を一度見て、ゆっくり1回瞬きする
@@ -1584,6 +1635,205 @@
       window.addEventListener("pagehide", saveGrowth);
 
       /* ============================================================
+         お手本ゴースト＆チュートリアル（文字なし・パントマイム方式）
+         ・ゴーストフィンガー：半透明の点＋輪（本物の指マーカーと同系統だが
+           少し淡い）。ゆっくり動いて遊び方を実演し、AImee 本人も反応する
+         ・チュートリアル：孵化直後に1回だけ「撫で→ごはん→ピンチ→タップ」を
+           実演。各ステップは 実演→ユーザーが真似したら成功音＋次へ。
+           真似が来なければ数秒後に実演リピート。実演中に触られたら
+           ゴーストは退いて真似の番にし、それが続くようなら静かに終了する
+         ・発見フラグ：各ジェスチャーをユーザーが実行したら記録（保存）。
+           未発見のものだけ、アイドル時にたまに短いお手本ヒントを出す
+         ============================================================ */
+      const GESTURES = ["pet", "feed", "pinch", "spin", "dtap", "long"];
+      const TUT_STEPS = ["pet", "feed", "pinch", "tap"];
+      const TUT = { active: false, done: false, pendingAt: 0, step: 0, phase: "demo", waitUntil: 0, gapAt: 0, interrupts: 0, demoPet: false };
+      const ghost = { on: false, alpha: 0, x: 0, y: 0, x2: 0, y2: 0, two: false, press: 0, press2: 0, hold: 0 };
+      let demo = null;          // {kind, mode: "tut"|"hint"|"egg", t0, dur, fired}
+      let demoPinchVal = null;  // お手本ピンチ実演中の潰れ量（ループ側の pinch.smooth を上書きする）
+      const DEMO_DUR = { pet: 2500, feed: 2100, pinch: 2700, tap: 1700, spin: 2700, dtap: 1900, long: 2500, eggRub: 2700 };
+      const sstep = t => { t = Math.max(0, Math.min(1, t)); return t * t * (3 - 2 * t); };
+      function discover(name) {
+        if (S.disc && !S.disc[name]) { S.disc[name] = true; saveGrowth(); }
+      }
+      function startDemo(kind, mode) {
+        demo = { kind, mode, t0: performance.now(), dur: DEMO_DUR[kind] || 2000, fired: {} };
+        ghost.on = true; ghost.two = (kind === "pinch"); ghost.hold = 0; ghost.press = 0; ghost.press2 = 0;
+        if (kind === "eggRub") { eggLastX = eggLastY = null; }
+      }
+      function endDemo() {
+        demo = null;
+        ghost.on = false; ghost.alpha = 0; ghost.two = false; ghost.hold = 0; ghost.press = 0; ghost.press2 = 0;
+        TUT.demoPet = false;
+        demoPinchVal = null; // 潰れ量の上書きを外す（残りは通常の戻り／バネに任せる）
+      }
+      function endTutorial() {
+        if (!TUT.active && !TUT.pendingAt) return;
+        TUT.active = false; TUT.pendingAt = 0;
+        if (demo && demo.mode === "tut") endDemo();
+        S.hintAt = performance.now() + 30000; // 終わった後は、未発見分だけ控えめヒントに切り替える
+      }
+      function onUserTouchStart() {
+        if (!demo) return;
+        if (demo.mode === "tut") {
+          // 実演の途中で触り始めたら、ゴーストは退いて「真似の番」にする。
+          // それが何度も続くようなら、自由に遊びたい合図として静かに終了する
+          endDemo();
+          TUT.interrupts += 1;
+          if (TUT.interrupts >= 3) { endTutorial(); return; }
+          if (TUT.active) { TUT.phase = "wait"; TUT.waitUntil = performance.now() + 6500; }
+        } else {
+          endDemo(); // ヒント／卵の実演は、触られたらすぐ退く
+        }
+      }
+      // ユーザーがジェスチャーを実行したときに各フックから呼ばれる
+      function tutGesture(name, now) {
+        if (!TUT.active) return;
+        const target = TUT_STEPS[TUT.step];
+        const ok = name === target || (target === "tap" && (name === "feed" || name === "dtap")); // 最終ステップは下タップ／連打でも「タップした」とみなす
+        if (ok) {
+          if (TUT.step >= TUT_STEPS.length - 1) {
+            TUT.active = false; TUT.done = true;
+            SFX.celebrate(); // 記念フレーズ
+            S.heartUntil = now + 1500;
+            S.hintAt = now + 45000;
+            saveGrowth();
+          } else {
+            SFX.happy(true); // 成功音
+            S.heartUntil = now + 700;
+            TUT.step += 1; TUT.phase = "gap"; TUT.gapAt = now + 1000;
+          }
+        } else if (name !== "tap") {
+          endTutorial(); // 違う遊びを始めた＝自由に触り始めた合図。邪魔をせず終了する
+        }
+      }
+      function startTutDemo() {
+        // すでに発見済みのステップは飛ばす（タップは発見対象外なので必ず最後に残る）
+        while (TUT.step < TUT_STEPS.length - 1 && S.disc && S.disc[TUT_STEPS[TUT.step]]) TUT.step += 1;
+        TUT.phase = "demo";
+        startDemo(TUT_STEPS[TUT.step], "tut");
+      }
+      function tutDriver(now) {
+        if (TUT.pendingAt && now >= TUT.pendingAt && !TUT.active && !TUT.done) {
+          TUT.pendingAt = 0; TUT.active = true; TUT.step = 0; TUT.interrupts = 0;
+          startTutDemo();
+        }
+        if (!TUT.active) return;
+        if (TUT.phase === "wait" && now > TUT.waitUntil && !demo) startTutDemo(); // 真似が来ないので実演リピート
+        if (TUT.phase === "gap" && now >= TUT.gapAt && !demo) startTutDemo();     // 成功 → 次のステップの実演
+      }
+      function tutDemoDone(now) {
+        if (TUT.active && TUT.phase === "demo") { TUT.phase = "wait"; TUT.waitUntil = now + 6500; }
+      }
+      /* --- 控えめヒント：未発見のジェスチャーだけ、アイドル時にたまに短い実演 --- */
+      function hintDriver(now) {
+        if (!S.hatched) return; // 卵の間のヒントは卵専用のさすり実演だけ
+        if (demo || TUT.active || TUT.pendingAt || S.sleeping || ptr.down || pinch.active) return;
+        if (!S.disc) return;
+        const un = GESTURES.filter(k => !S.disc[k]);
+        if (!un.length) return; // 全て発見済みなら二度と出さない
+        if (now < S.hintAt || now - S.lastInteract < 12000) return;
+        startDemo(un[Math.floor(Math.random() * un.length)], "hint");
+        S.hintAt = now + 40000 + Math.random() * 30000;
+      }
+      /* --- ゴーストの動き：種類ごとに実演の振り付けをし、AImee の反応も起こす --- */
+      function updateGhost(now) {
+        if (!demo) { ghost.on = false; return; }
+        if (demo.kind === "eggRub" && S.hatched) { endDemo(); return; } // 実演中に孵化したら役目は終わり
+        const p = (now - demo.t0) / demo.dur;
+        if (p >= 1) { const m = demo.mode; endDemo(); if (m === "tut") tutDemoDone(now); return; }
+        ghost.alpha = Math.min(1, p / 0.10, (1 - p) / 0.16); // ふわっと現れて消える
+        const g = eyeGeom();
+        const kind = demo.kind;
+        if (kind === "pet") {
+          // 頭なでなで：目の上を左右に往復する。AImee は細目＋嬉しさで反応する
+          const yTop = g.cy - g.eh * 1.15;
+          const y = g.cy - g.eh / 2 - g.eh * 0.42;
+          const mi = sstep(p / 0.18);
+          const ph = Math.max(0, Math.min(1, (p - 0.15) / 0.7));
+          ghost.x = g.cx + Math.sin(ph * Math.PI * 3) * g.ew * 1.45 * mi;
+          ghost.y = yTop + (y - yTop) * mi;
+          ghost.press = (p > 0.15 && p < 0.9) ? 1 : 0;
+          if (ghost.press) {
+            TUT.demoPet = true;
+            lastPetAt = now;
+            S.petHeat = Math.min(6, S.petHeat + 0.05);
+            S.petSpeed = 650;
+            wake(now);
+            SFX.bliss(S.joy); // 撫でに同期した柔らかい音（間引き済み）
+          } else TUT.demoPet = false;
+        } else if (kind === "feed") {
+          // ごはん：画面の下の方をタップ → 本物のおやつが出て AImee が食べる
+          const tx = W / 2, ty = H * 0.84;
+          const mi = sstep(p / 0.42);
+          ghost.x = g.cx + (tx - g.cx) * mi;
+          ghost.y = g.cy + g.eh * 0.4 + (ty - (g.cy + g.eh * 0.4)) * mi;
+          ghost.press = (p > 0.46 && p < 0.62) ? Math.sin((p - 0.46) / 0.16 * Math.PI) : 0;
+          if (!demo.fired.feed && p >= 0.54) { demo.fired.feed = true; ghost.press = 1; feed(now, true); }
+        } else if (kind === "pinch") {
+          // ほっぺギュー：2本のゴーストが左右から近づいて目が潰れ、離れてブルンッ
+          const startOff = g.gap + g.ew * 2.3, endOff = g.gap * 0.45 + g.ew * 0.25;
+          let off;
+          if (p < 0.45) { off = startOff + (endOff - startOff) * sstep(p / 0.45); demoPinchVal = 0.78 * sstep(p / 0.45); }
+          else if (p < 0.62) { off = endOff; demoPinchVal = 0.78; }
+          else {
+            if (!demo.fired.rel) {
+              demo.fired.rel = true; demoPinchVal = null;
+              const rel = 0.78, sn = Math.min(1, (rel - 0.35) / 0.65);
+              pinch.springOn = true; pinch.springX = rel; pinch.springV = -2.2 * sn;
+              pinch.springK = 190 + 260 * sn; pinch.springC = 6.2 - 1.3 * sn; pinch.springAt = now;
+              SFX.boyon(rel); wake(now);
+            }
+            off = endOff + (startOff - endOff) * sstep((p - 0.62) / 0.25);
+          }
+          ghost.x = g.cx - off; ghost.x2 = g.cx + off; ghost.y = ghost.y2 = g.cy;
+          ghost.press = ghost.press2 = p < 0.62 ? 1 : 0;
+        } else if (kind === "tap") {
+          // タップ：目を1回タップ → 驚き反応
+          const tx = g.cx + g.gap, ty = g.cy;
+          const mi = sstep(p / 0.4);
+          ghost.x = g.cx + (tx - g.cx) * mi;
+          ghost.y = g.cy - g.eh * 0.9 + (ty - (g.cy - g.eh * 0.9)) * mi;
+          ghost.press = (p > 0.44 && p < 0.62) ? Math.sin((p - 0.44) / 0.18 * Math.PI) : 0;
+          if (!demo.fired.tap && p >= 0.53) { demo.fired.tap = true; surprise(now); }
+        } else if (kind === "spin") {
+          // グルグル：目の前を指で円を描く → 視線がついてきて、最後に目が回る
+          const ang = -Math.PI / 2 + Math.min(1, p / 0.85) * Math.PI * 3;
+          const r = g.eh * 0.52;
+          ghost.x = g.cx + Math.cos(ang) * r;
+          ghost.y = g.cy + Math.sin(ang) * r;
+          ghost.press = p < 0.88 ? 1 : 0;
+          if (!demo.fired.diz && p >= 0.9) { demo.fired.diz = true; S.dizzyUntil = now + 2400; S.dizzyDir = 1; SFX.dizzy(); wake(now); }
+        } else if (kind === "dtap") {
+          // ダブルタップ：目を2回続けてタップ → 慌てた驚き（＞＜＋汗）
+          const tx = g.cx - g.gap, ty = g.cy;
+          const mi = sstep(p / 0.3);
+          ghost.x = g.cx + (tx - g.cx) * mi;
+          ghost.y = g.cy - g.eh * 0.9 + (ty - (g.cy - g.eh * 0.9)) * mi;
+          const pulse = c => Math.max(0, Math.sin(Math.max(0, Math.min(1, (p - c) / 0.12)) * Math.PI));
+          ghost.press = Math.max(pulse(0.36), pulse(0.56));
+          if (!demo.fired.pan && p >= 0.62) { demo.fired.pan = true; S.panicUntil = now + 1000; spawnSweat(now); SFX.panic(); wake(now); }
+        } else if (kind === "long") {
+          // 長押し：目を押し続ける（輪が広がって「続ける」を示す）→ お喋りで返す
+          const tx = g.cx + g.gap, ty = g.cy;
+          const mi = sstep(p / 0.25);
+          ghost.x = g.cx + (tx - g.cx) * mi;
+          ghost.y = g.cy - g.eh * 0.8 + (ty - (g.cy - g.eh * 0.8)) * mi;
+          if (p > 0.28 && p < 0.86) { ghost.press = 1; ghost.hold = (p - 0.28) / 0.58; }
+          else { ghost.press = 0; ghost.hold = 0; }
+          if (!demo.fired.chat && p >= 0.86) { demo.fired.chat = true; SFX.chatter(8); squintPulseUntil = now + 500; wake(now); }
+        } else if (kind === "eggRub") {
+          // 卵をさする：卵の上を往復する（孵化ゲージも実際に少し進む）
+          const eg = eggGeom();
+          const ph = Math.max(0, Math.min(1, (p - 0.08) / 0.8));
+          ghost.x = eg.cx + Math.sin(ph * Math.PI * 3) * eg.ew * 0.26;
+          ghost.y = eg.cy - eg.eh * 0.08 + Math.cos(ph * Math.PI * 3) * eg.eh * 0.05;
+          ghost.press = (p > 0.08 && p < 0.92) ? 1 : 0;
+          if (ghost.press) eggStrokeMove(now, ghost.x, ghost.y);
+        }
+      }
+
+      /* ============================================================
          メインループ（rAF・60fps）— 状態更新はすべてここで補間
          ============================================================ */
       let prevNow = performance.now();
@@ -1597,6 +1847,11 @@
                （ポインタの比例ズレと目の位置ずれの根本対策） --- */
         const sr = stage.getBoundingClientRect();
         if (Math.abs(sr.width - W) > 1.5 || Math.abs(sr.height - H) > 1.5) layout();
+
+        /* --- お手本まわり：チュートリアルの進行、控えめヒント、ゴーストの動き --- */
+        tutDriver(now);
+        hintDriver(now);
+        updateGhost(now);
 
         /* --- 卵の間：卵だけを描く。空腹・さみしさ・眠気などは一切進めない ---
            たまに小さく揺れて、内側からこもった小さな音がする。
@@ -1613,9 +1868,14 @@
             S.eggWobbleStart = now;
             SFX.eggMuffle();
           }
+          // 卵の放置ヒント：約10秒触られなければ、ゴーストが1回さする実演をする
+          if (!demo && now - S.lastTouchAt > 10000 && (S.eggHintAt === 0 || now - S.eggHintAt > 90000)) {
+            S.eggHintAt = now;
+            startDemo("eggRub", "egg"); // ゴーストの更新はループ冒頭の updateGhost が毎フレーム行う
+          }
           if (now - S.lastSaveAt > 15000) saveGrowth();
           ectx.clearRect(0, 0, W, H);
-          drawEgg(now);
+          if (!S.hatched) drawEgg(now);
           drawHand();
           requestAnimationFrame(loop);
           return;
@@ -1659,7 +1919,9 @@
         /* --- ピンチの潰れ量：挟んでいる間は目標へゆっくり追従（気持ちいい遅れ）、
                離した後はバネ物理で行き過ぎ→戻り→小さく揺れる。バネの硬さ・減衰・
                初速は離した瞬間の潰れ量で決まる（強いほど速く、長く振動して収束） --- */
-        if (pinch.active) {
+        if (demoPinchVal !== null) {
+          pinch.smooth = demoPinchVal; // お手本ピンチ実演中は、ゴーストの潰れ量に合わせる
+        } else if (pinch.active) {
           pinch.smooth += (pinch.raw - pinch.smooth) * lerpK(dt, 6.5);
         } else if (pinch.springOn) {
           const k = pinch.springK, c = pinch.springC; // 離した瞬間の潰れ量で決まった勢い
@@ -1678,6 +1940,7 @@
         if (!gestureHadTwo && ptr.down && !ptr.longDone && now - ptr.downAt > 650 && ptr.moved < 22 && inEyeZone(ptr.downX, ptr.downY, 1.1)) {
           ptr.longDone = true;
           setTalkMode(!S.talkMode);
+          discover("long"); tutGesture("long", now);
         }
 
         /* --- 撫で判定：タッチ ---
@@ -1718,6 +1981,7 @@
                 S.dizzyDir = spinAngle > 0 ? 1 : -1;
                 SFX.dizzy();
                 wake(now);
+                discover("spin"); tutGesture("spin", now);
                 addBond(2.5, now); // 一緒に遊んだ
                 S.loneliness = Math.max(0, S.loneliness - 0.06);
                 spinAngle = 0;
@@ -1733,7 +1997,7 @@
            笑顔（∩）の段階を長く楽しめるよう、joy が笑顔域に入ってからは
            上がり方を大幅に落とす。ハートは joy 最大到達では出さず、
            「最大を数秒キープし続けたとき」だけ出る特別な段階にする */
-        const pettingNow = ptr.down && now - lastPetAt < 400;
+        const pettingNow = (ptr.down || TUT.demoPet) && now - lastPetAt < 400; // お手本の撫で実演中も「撫でられている」扱いで嬉しさが上がる
         if (pettingNow) {
           const speedBoost = Math.max(0, Math.min(1, S.petSpeed / 1100));
           let rate = 0.30 + 0.55 * speedBoost;
@@ -1865,6 +2129,9 @@
         } else if (stroking) { // 頭を撫でられている間は、手の方（上）を気持ちよさそうに見る
           eye.gxT = Math.max(-1, Math.min(1, (ptr.x / W - 0.5) * 2.2));
           eye.gyT = Math.min(-0.35, Math.max(-1, Math.min(1, (ptr.y / H - 0.5) * 2.2)));
+        } else if (TUT.demoPet || (demo && demo.kind === "spin")) { // お手本実演中はゴーストの指を見る
+          eye.gxT = Math.max(-1, Math.min(1, (ghost.x / W - 0.5) * 2.2));
+          eye.gyT = Math.max(-1, Math.min(1, (ghost.y / H - 0.5) * 2.2));
         } else if (ptr.hover) {
           eye.gxT = Math.max(-1, Math.min(1, (ptr.x / W - 0.5) * 2.2));
           eye.gyT = Math.max(-1, Math.min(1, (ptr.y / H - 0.5) * 2.2));
