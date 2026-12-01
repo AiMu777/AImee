@@ -42,6 +42,13 @@
         display: block;
       }
       #handCanvas { pointer-events: none; }
+      /* 画面には一切表示しない、支援技術向けの説明だけ */
+      .sr-only {
+        position: absolute; width: 1px; height: 1px;
+        margin: -1px; padding: 0; overflow: hidden;
+        clip: rect(0 0 0 0); clip-path: inset(50%);
+        white-space: nowrap; border: 0;
+      }
     </style>
   </head>
   <body>
@@ -49,6 +56,7 @@
       <canvas id="eyeCanvas"></canvas>
       <canvas id="handCanvas"></canvas>
     </div>
+    <p class="sr-only">AImeeは、黒い画面にドットの目だけが浮かぶ相棒キャラクターです。タップで起こし、目の上をなでると喜び、画面の下の方をタップするとごはんを食べます。世話をすると少しずつ成長して、目の色や形、声の高さが変わっていきます。</p>
 
     <script>
       "use strict";
@@ -68,6 +76,10 @@
            寝ている間はもっと稀に・小さく寝言を出す（音量は反応音より控えめ）
          ・会話モード：目の長押しでのみ切替。
            入っている間はお喋り電子音と目の反応が増える（画面に文字は一切出さない）
+         ・育成（本格版）：空腹・さみしさ・仲良し度を localStorage に保存し、
+           閉じている間の経過も次回反映する。放置で死なない・退化しない。
+           仲良し度で4段階に成長し、目の大きさ・丸み・色・声の高さが補間で変わる。
+           ごはんは画面下部タップ（ドットのおやつ＋パクパク）。数値・文字は出さない
          ============================================================ */
       const stage = document.getElementById("stage");
       const eyeCv = document.getElementById("eyeCanvas");
@@ -209,12 +221,16 @@
       }
       // フレーズ生成：opts = {n 音節数, base 基準周波数, rise 全体の流れ(-1..1, +で語尾上げ),
       //   stepDur 1音節の長さ, gap 音節間の間, type 波形, vol, spread 音節ごとの跳ね幅}
+      function pitchMul() {
+        // 成長段階で声の高さが変わる（visualStage で補間した音程倍率）
+        try { return stageParams().pitch; } catch (e) { return 1; }
+      }
       function speak(opts) {
         if (!ensureAudio()) return;
         try {
           const n = Math.max(1, Math.round(opts.n + (Math.random() * 2 - 1)));
           let t = actx.currentTime + 0.02;
-          let f = opts.base * (0.92 + Math.random() * 0.16);
+          let f = opts.base * pitchMul() * (0.92 + Math.random() * 0.16);
           const startMs = performance.now();
           for (let i = 0; i < n; i++) {
             const last = i === n - 1;
@@ -325,8 +341,9 @@
           if (!ensureAudio()) return;
           try {
             const t0 = actx.currentTime + 0.02;
-            chirp(t0, 640, 350, 1.05, "triangle", 0.20, 0.92);        // ふぁ〜と下がる
-            chirp(t0 + 1.12, 350, 520, 0.55, "triangle", 0.15, 0);    // ん、と戻る
+            const pm = pitchMul(); // あくび声も成長段階の音程に連動させる
+            chirp(t0, 640 * pm, 350 * pm, 1.05, "triangle", 0.20, 0.92);        // ふぁ〜と下がる
+            chirp(t0 + 1.12, 350 * pm, 520 * pm, 0.55, "triangle", 0.15, 0);    // ん、と戻る
             S.talkUntil = Math.max(S.talkUntil, performance.now() + 700);
           } catch (e) { /* 音が出なくてもあくびの目の動きは止めない */ }
         },
@@ -372,6 +389,39 @@
             o.start(t0); o.stop(t0 + dur + 0.05);
             S.talkUntil = Math.max(S.talkUntil, performance.now() + 500);
           } catch (e) { /* 音が出なくても渦巻き表示は止めない */ }
+        },
+        munch() {          // もぐもぐ：低めのポップを3回、パクパクに合わせる
+          if (!sfxReady("munch", 300)) return;
+          if (!ensureAudio()) return;
+          try {
+            const pm = pitchMul();
+            const t0 = actx.currentTime + 0.02;
+            for (let i = 0; i < 3; i++) {
+              chirp(t0 + i * 0.22, 420 * pm, 240 * pm, 0.11, "triangle", 0.30, 0);
+              chirp(t0 + i * 0.22 + 0.11, 300 * pm, 460 * pm, 0.08, "triangle", 0.18, 0);
+            }
+            S.talkUntil = Math.max(S.talkUntil, performance.now() + 650);
+          } catch (e) {}
+        },
+        growl() {          // お腹の音：低く「キュルッ」と鳴る
+          if (!sfxReady("growl", 6000)) return;
+          if (!ensureAudio()) return;
+          try {
+            const t0 = actx.currentTime + 0.02;
+            chirp(t0, 210, 130, 0.32, "sine", 0.26, 1.5);
+            chirp(t0 + 0.36, 170, 110, 0.28, "sine", 0.20, 1.4);
+          } catch (e) {}
+        },
+        call() {           // 構って：小さく見上げるような、おねだりの短い声
+          if (!sfxReady("call", 5000)) return;
+          speak({ n: 2, base: 720, rise: 0.75, stepDur: 0.10, gap: 0.05, type: "triangle", vol: 0.20, spread: 0.12 });
+        },
+        celebrate() {      // 成長の瞬間：キラキラ跳ねる記念フレーズ
+          if (!ensureAudio()) return;
+          try {
+            speak({ n: 6, base: 880, rise: 0.7, stepDur: 0.07, gap: 0.03, type: "square", vol: 0.30, spread: 0.28 });
+            setTimeout(() => { try { speak({ n: 4, base: 1040, rise: 0.5, stepDur: 0.06, gap: 0.02, type: "square", vol: 0.24, spread: 0.2 }); } catch (e) {} }, 380);
+          } catch (e) {}
         },
       };
 
@@ -433,7 +483,88 @@
         yawnAt: 0,                   // ウトウト時に次にあくびしてよい時刻
         yawnPendingAt: 0,            // 起きた直後のあくび予約時刻（0 = 予約なし）
         spontAt: performance.now() + 25000 + Math.random() * 30000, // 次に自発的な声を出す時刻
+        // --- 育成 ---
+        stage: 0, visualStage: 0, bond: 0,
+        satiety: 0.85, loneliness: 0.15,
+        snack: null, munchUntil: 0, growthUntil: 0, sulkUntil: 0, sulkSide: 1,
+        growlAt: 0, callAt: 0, reunionPending: false, awayMs: 0,
+        lastSaveAt: 0, bondCooldownAt: 0,
       };
+      /* ===== 成長段階（色・形・声） =====
+         0 小さい頃：小さく丸っこい／淡い水色／高めの声／よく寝る
+         1 子ども：現行の縦pill／シアン／標準
+         2 成長期：細長く背が伸びる／エメラルド〜深いティール／少し低め
+         3 大人の姿：少し幅広で落ち着く／温かいアンバー／一番低く穏やか */
+      const STAGES = [
+        { ew: 0.86, eh: 0.64, gap: 0.86, color: [126, 216, 242], pitch: 1.34, sleepIdle: 17000, sleepFall: 34000 },
+        { ew: 1.00, eh: 1.00, gap: 1.00, color: [53, 200, 242], pitch: 1.00, sleepIdle: 30000, sleepFall: 55000 },
+        { ew: 0.88, eh: 1.13, gap: 1.02, color: [26, 191, 160], pitch: 0.88, sleepIdle: 36000, sleepFall: 65000 },
+        { ew: 1.16, eh: 0.92, gap: 1.06, color: [245, 168, 61], pitch: 0.76, sleepIdle: 45000, sleepFall: 78000 },
+      ];
+      const BOND_THRESHOLDS = [30, 95, 210]; // 次段階までの仲良し度（累積）
+      function stageParams() {
+        const v = Math.max(0, Math.min(3, S.visualStage));
+        const i = Math.min(2, Math.floor(v)), f = v - i;
+        const a = STAGES[i], b = STAGES[i + 1] || a;
+        const L = (x, y) => x + (y - x) * f;
+        return {
+          ew: L(a.ew, b.ew), eh: L(a.eh, b.eh), gap: L(a.gap, b.gap),
+          pitch: L(a.pitch, b.pitch),
+          color: [L(a.color[0], b.color[0]), L(a.color[1], b.color[1]), L(a.color[2], b.color[2])],
+        };
+      }
+      function eyeColorCSS(alpha) {
+        const c = stageParams().color;
+        // 空腹が進むと少しだけ暗く・力なく見せる
+        const dim = S.satiety < 0.35 ? 0.72 + 0.28 * (S.satiety / 0.35) : 1;
+        const r = Math.round(c[0] * dim), g = Math.round(c[1] * dim), bl = Math.round(c[2] * dim);
+        return alpha == null ? `rgb(${r},${g},${bl})` : `rgba(${r},${g},${bl},${alpha})`;
+      }
+      /* ===== 育成の保存（localStorage） ===== */
+      const SAVE_KEY = "aimee_growth_v1";
+      function saveGrowth() {
+        try {
+          S.lastSaveAt = performance.now();
+          localStorage.setItem(SAVE_KEY, JSON.stringify({
+            stage: S.stage, bond: S.bond, satiety: S.satiety,
+            loneliness: S.loneliness, lastSeen: Date.now(),
+          }));
+        } catch (e) { /* 保存できない環境でも遊びは続ける */ }
+      }
+      function loadGrowth() {
+        try {
+          const raw = localStorage.getItem(SAVE_KEY);
+          if (!raw) return;
+          const d = JSON.parse(raw);
+          if (!d) return;
+          S.stage = Math.max(0, Math.min(3, d.stage | 0));
+          S.visualStage = S.stage;
+          S.bond = Math.max(0, +d.bond || 0);
+          S.satiety = Math.max(0, Math.min(1, d.satiety == null ? 0.85 : +d.satiety));
+          S.loneliness = Math.max(0, Math.min(1, d.loneliness == null ? 0.15 : +d.loneliness));
+          const away = Math.max(0, Date.now() - (+d.lastSeen || Date.now()));
+          S.awayMs = away;
+          const hrs = away / 3600000;
+          if (hrs > 0.02) {
+            S.satiety = Math.max(0, S.satiety - hrs * 0.11);      // 約9時間で空腹に
+            S.loneliness = Math.min(1, S.loneliness + hrs * 0.16); // 約6時間で最大にさみしく
+          }
+          if (away > 2 * 3600000) S.reunionPending = true; // 久しぶりの再会
+        } catch (e) {}
+      }
+      loadGrowth();
+      function addBond(amount, now) {
+        if (S.stage >= 3) { S.bond += amount; return; }
+        S.bond += amount;
+        const th = BOND_THRESHOLDS[S.stage];
+        if (th != null && S.bond >= th) {
+          S.stage += 1;
+          S.growthUntil = now + 2800;
+          SFX.celebrate();
+          S.heartUntil = now + 1600;
+          saveGrowth();
+        }
+      }
       const lerpK = (dt, speed) => 1 - Math.exp(-dt * speed); // フレームレート非依存の補間係数
       /* --- 二本指ピンチ（挟む→ブルン） ---
          active: 2本指で挟んでいる最中 / raw: 指間距離から求めた潰れ目標 0..1
@@ -457,14 +588,15 @@
         const land = W > H * 1.05;
         const ks = land ? 1.22 : 1;  // 横向き：目の大きさ
         const kg = land ? 1.45 : 1;  // 横向き：目の間隔
+        const sp = stageParams();    // 成長段階で大きさ・丸み（縦横比）・間隔が変わる
         return {
           cx: W / 2, cy: H / 2,
-          ew: Math.max(20, base * 0.135 * ks),   // pill の幅
-          eh: Math.max(52, base * 0.38 * ks),    // pill の高さ
-          gap: base * 0.205 * kg,                // 目の中心間隔の半分
+          ew: Math.max(18, base * 0.135 * ks * sp.ew),   // pill の幅
+          eh: Math.max(40, base * 0.38 * ks * sp.eh),    // pill の高さ
+          gap: base * 0.205 * kg * sp.gap,               // 目の中心間隔の半分
         };
       }
-      const CYAN = "#35c8f2";
+      const CYAN = "#35c8f2"; // 後方互換用（実際の描画色は eyeColorCSS()）
 
       function drawEyes(now) {
         ectx.clearRect(0, 0, W, H);
@@ -553,7 +685,7 @@
            まばたき／細目／見開きはマスク形状が滑らかに変わることで表現する */
         const step = Math.max(3.5, Math.min(8, Math.min(W, H) * 0.013)); // ドット間隔
         const dotR = step * 0.34;                                          // ドット半径
-        ectx.fillStyle = CYAN;
+        ectx.fillStyle = eyeColorCSS();
         for (const side of [-1, 1]) {
           const cxp = g.cx + side * gapEff + ox;
           const cyp = g.cy + oy;
@@ -661,6 +793,70 @@
         ectx.globalAlpha = 1;
       }
 
+      /* --- おやつ＆成長キラキラ ---
+         おやつ：ドットの丸い粒が下から浮かんできて、目の下でパクッと消える。
+         成長中：目のまわりに小さな星ドットが瞬く */
+      const SNACK_GLYPH = ["01110", "11111", "11111", "11111", "01110"];
+      function drawSnack(now) {
+        const g = eyeGeom();
+        const step = Math.max(3.5, Math.min(8, Math.min(W, H) * 0.013));
+        // 成長キラキラ
+        if (now < S.growthUntil) {
+          const left = (S.growthUntil - now) / 2800;
+          ectx.fillStyle = "#ffffff";
+          for (let i = 0; i < 10; i++) {
+            const ph = Math.floor(now / 160) + i * 7;
+            const px = g.cx + Math.sin(ph * 12.9898) * g.gap * 1.5;
+            const py = g.cy + Math.cos(ph * 78.233) * g.eh * 0.55;
+            const tw = Math.sin(now * 0.02 + i * 1.7);
+            if (tw < 0.1) continue;
+            ectx.globalAlpha = Math.min(1, tw * left * 1.4);
+            const r = step * 0.42;
+            ectx.beginPath(); ectx.arc(px, py, r, 0, Math.PI * 2); ectx.fill();
+            ectx.beginPath(); ectx.arc(px, py - r * 2.1, r * 0.55, 0, Math.PI * 2); ectx.fill();
+            ectx.beginPath(); ectx.arc(px, py + r * 2.1, r * 0.55, 0, Math.PI * 2); ectx.fill();
+            ectx.beginPath(); ectx.arc(px - r * 2.1, py, r * 0.55, 0, Math.PI * 2); ectx.fill();
+            ectx.beginPath(); ectx.arc(px + r * 2.1, py, r * 0.55, 0, Math.PI * 2); ectx.fill();
+          }
+          ectx.globalAlpha = 1;
+        }
+        if (!S.snack) return;
+        const age = now - S.snack.born;
+        const RISE = 620, EAT = 1080;
+        if (age > EAT) { S.snack = null; return; }
+        const targetY = g.cy + g.eh * 0.62;
+        const startY = H + step * 4;
+        let y, sc = 1;
+        if (age < RISE) { const p = age / RISE; y = startY + (targetY - startY) * (1 - Math.pow(1 - p, 2)); }
+        else { y = targetY; sc = Math.max(0.05, 1 - (age - RISE) / (EAT - RISE)); }
+        const x = S.snack.x;
+        const cell = step * 1.05 * sc;
+        ectx.fillStyle = eyeColorCSS();
+        for (let row = 0; row < 5; row++) for (let col = 0; col < 5; col++) {
+          if (SNACK_GLYPH[row][col] !== "1") continue;
+          ectx.globalAlpha = 0.95;
+          ectx.beginPath();
+          ectx.arc(x + (col - 2) * cell, y + (row - 2) * cell, cell * 0.36, 0, Math.PI * 2);
+          ectx.fill();
+        }
+        ectx.globalAlpha = 1;
+        // 視線はおやつへ（ループ側でも寄せるが、描画位置と同期させる目安）
+        if (age < RISE) { eye.gxT = Math.max(-0.4, Math.min(0.4, (x / W - 0.5) * 2)); eye.gyT = 0.85; }
+      }
+      function feed(now) {
+        if (S.snack || now < S.munchUntil) return;
+        if (S.sleeping) return;
+        const hungerBefore = 1 - S.satiety;
+        S.snack = { born: now, x: W / 2 + (Math.random() * 40 - 20) };
+        S.munchUntil = now + 1500;
+        S.satiety = Math.min(1, S.satiety + 0.38);
+        S.loneliness = Math.max(0, S.loneliness - 0.08);
+        addBond(3 + hungerBefore * 9, now); // 空腹時ほど効果大
+        setTimeout(() => { try { SFX.munch(); } catch (e) {} }, 560);
+        wake(now);
+        saveGrowth();
+      }
+
       /* --- 眠気の「Zz」：ドットで描いた Z が目の上から浮かんで消える ---
          5×5 のドット文字を、そのまま LED ドットとして点灯させる */
       const Z_GLYPH = ["11111", "00010", "00100", "01000", "11111"];
@@ -668,7 +864,7 @@
         if (!S.zList.length) return;
         const g = eyeGeom();
         const step = Math.max(3.5, Math.min(8, Math.min(W, H) * 0.013));
-        ectx.fillStyle = CYAN;
+        ectx.fillStyle = eyeColorCSS();
         S.zList = S.zList.filter(z => now - z.born < 3400);
         for (const z of S.zList) {
           const age = (now - z.born) / 3400;                 // 0..1
@@ -728,7 +924,7 @@
         const step = Math.max(3.5, Math.min(8, Math.min(W, H) * 0.013));
         const cell = step * 0.92;
         const LIFE = 880;
-        ectx.fillStyle = CYAN;
+        ectx.fillStyle = eyeColorCSS();
         S.sweatList = S.sweatList.filter(s => now - s.born < LIFE && now >= s.born - 120);
         for (const s of S.sweatList) {
           const t = now - s.born;
@@ -792,7 +988,15 @@
 
       function wake(now) {
         S.lastInteract = now;
-        if (S.sleeping) { S.sleeping = false; S.justWoke = true; }
+        if (S.sleeping) {
+          S.sleeping = false; S.justWoke = true;
+          addBond(1.2, now); // 起こしてもらえた
+          if (S.reunionPending) { // 久しぶりの再会：喜びを大きく出す
+            S.reunionPending = false;
+            S.heartUntil = now + 1300;
+            setTimeout(() => { try { SFX.happy(true); } catch (e) {} }, 250);
+          }
+        }
       }
       function surprise(now) {
         S.expr = "surprise"; S.exprUntil = now + 650;
@@ -829,6 +1033,10 @@
         S.petHeat = Math.min(6, S.petHeat + heatGain);
         lastPetAt = now;
         wake(now);
+        // 構って応答：さみしいときの撫では仲良し度が大きく上がり、さみしさが解ける
+        if (S.loneliness > 0.5) { addBond(2.6, now); S.loneliness = Math.max(0, S.loneliness - 0.13); }
+        else { addBond(0.55, now); S.loneliness = Math.max(0, S.loneliness - 0.04); }
+        if (now - S.lastSaveAt > 5000) saveGrowth();
         SFX.bliss(S.joy); // 撫での動きに同期した柔らかい音（嬉しさで音程が上がる）
         eye.bounceV -= 90 + Math.random() * 40; // 撫でリズムで小さく弾む
         if (S.petHeat >= 3.4 && S.talkMode && Math.random() < 0.5) SFX.chatter(6 + Math.random() * 6);
@@ -899,6 +1107,8 @@
             pinch.springAt = performance.now();
             SFX.boyon(rel);
             wake(performance.now());
+            addBond(2.5, performance.now()); // 一緒に遊んだ
+            S.loneliness = Math.max(0, S.loneliness - 0.06);
           }
           pinch.raw = 0;
         }
@@ -926,7 +1136,11 @@
             }
           } else S.tapStreak = [];
         }
-        if (wasTap && !ptr.longDone) {
+        if (wasTap && !ptr.longDone && ptr.y > H * 0.70 && !S.sleeping) {
+          // ごはん：画面の下の方をタップするとおやつが出る（驚き扱いにしない）
+          lastTapAt = 0;
+          feed(now);
+        } else if (wasTap && !ptr.longDone) {
           const isDouble = now - lastTapAt < 330 && Math.hypot(ptr.x - lastTapX, ptr.y - lastTapY) < 90;
           if (isDouble) {
             lastTapAt = 0;
@@ -963,7 +1177,11 @@
          ensureAudio を呼び、画面に戻ってきたときも復帰を試みる */
       stage.addEventListener("touchend", ensureAudio, { passive: true });
       stage.addEventListener("click", ensureAudio);
-      document.addEventListener("visibilitychange", () => { if (!document.hidden && actx) ensureAudio(); });
+      document.addEventListener("visibilitychange", () => {
+        if (document.hidden) saveGrowth(); // 閉じる／離れる前に育成状態を保存
+        else if (actx) ensureAudio();
+      });
+      window.addEventListener("pagehide", saveGrowth);
 
       /* ============================================================
          メインループ（rAF・60fps）— 状態更新はすべてここで補間
@@ -979,6 +1197,41 @@
                （ポインタの比例ズレと目の位置ずれの根本対策） --- */
         const sr = stage.getBoundingClientRect();
         if (Math.abs(sr.width - W) > 1.5 || Math.abs(sr.height - H) > 1.5) layout();
+
+        /* --- 育成の時間経過 ---
+           空腹はゆっくり進み、さみしさは構われない時間で増える。
+           どちらも 0..1 に収め、死ぬ・退化することはない */
+        if (!S.sleeping) {
+          S.satiety = Math.max(0, S.satiety - dt * (1 / (3.5 * 3600)));
+          if (!ptr.down) S.loneliness = Math.min(1, S.loneliness + dt * (1 / (50 * 60)));
+        } else {
+          S.satiety = Math.max(0, S.satiety - dt * (1 / (9 * 3600)));
+        }
+        // 成長段階の見た目は補間でなめらかに（成長イベント中は約2秒かけて移る）
+        const vRate = now < S.growthUntil ? 1.6 : 0.8;
+        S.visualStage += (S.stage - S.visualStage) * lerpK(dt, vRate);
+        if (Math.abs(S.stage - S.visualStage) < 0.002) S.visualStage = S.stage;
+        // 定期保存
+        if (now - S.lastSaveAt > 15000) saveGrowth();
+        /* 空腹の合図：力ない垂れ目は droop 計算側で加算。お腹の音とおねだり視線 */
+        if (!S.sleeping && S.satiety < 0.32 && now > S.growlAt && !ptr.down && now >= S.talkUntil) {
+          S.growlAt = now + 16000 + Math.random() * 18000;
+          SFX.growl();
+          eye.gyT = -0.9; eye.gxT = (Math.random() * 0.4 - 0.2); // 上目づかいのおねだり
+        }
+        /* 構っての合図：さみしいほど小さく鳴く頻度が上がり、目が大きく見上げる */
+        if (!S.sleeping && S.loneliness > 0.55 && now > S.callAt && !ptr.down && now >= S.talkUntil && now >= S.dizzyUntil) {
+          S.callAt = now + (S.loneliness > 0.85 ? 14000 : 26000) + Math.random() * 14000;
+          SFX.call();
+          eye.gyT = -1; eye.wideT = 1.12;
+          setTimeout(() => { if (S.expr !== "surprise") eye.wideT = 1; }, 900);
+        }
+        /* すねる：さみしさ最大が続いたら、しばらく視線をプイッと逸らす */
+        if (!S.sleeping && S.loneliness >= 0.99 && now >= S.sulkUntil && Math.random() < dt * 0.05) {
+          S.sulkUntil = now + 7000;
+          S.sulkSide = Math.random() < 0.5 ? -1 : 1;
+          S.loneliness = 0.82;
+        }
 
         /* --- ピンチの潰れ量：挟んでいる間は目標へゆっくり追従（気持ちいい遅れ）、
                離した後はバネ物理で行き過ぎ→戻り→小さく揺れる。バネの硬さ・減衰・
@@ -1042,6 +1295,8 @@
                 S.dizzyDir = spinAngle > 0 ? 1 : -1;
                 SFX.dizzy();
                 wake(now);
+                addBond(2.5, now); // 一緒に遊んだ
+                S.loneliness = Math.max(0, S.loneliness - 0.06);
                 spinAngle = 0;
               }
             }
@@ -1095,6 +1350,11 @@
         else if (now - lastPetAt < 800) eye.squintT = 1;
         else eye.squintT = S.petHeat > 1.2 ? 0.55 : 0;
         if (now < S.eyeRubUntil) eye.squintT = Math.max(eye.squintT, 0.35); // 目の上をこすられた時の控えめな細目
+        if (now < S.munchUntil) { // パクパク：食べている間は嬉しい細目が小刻みに開閉する
+          const mp = Math.sin(now * 0.028) > 0 ? 0.95 : 0.45;
+          eye.squintT = Math.max(eye.squintT, mp);
+        }
+        if (now < S.growthUntil) eye.squintT = Math.min(eye.squintT, 0.25); // 成長中は見開いてキラキラ
 
         /* --- 表情の寿命 --- */
         if (S.expr === "surprise" && now > S.exprUntil) { S.expr = "normal"; eye.wideT = 1; }
@@ -1111,14 +1371,18 @@
         const idleMs = now - S.lastInteract;
         const lonely = (!S.sleeping && idleMs > 12000 && S.drowsy < 0.25)
           ? Math.min(0.55, (idleMs - 12000) / 30000) : 0;
-        eye.droopT = Math.max(S.drowsy * 0.9, lonely);
+        const hungerDroop = (!S.sleeping && S.satiety < 0.35)
+          ? (0.35 - S.satiety) / 0.35 * 0.55 : 0; // お腹が空くと力なく垂れる
+        const sulkDroop = now < S.sulkUntil ? 0.3 : 0;
+        eye.droopT = Math.max(S.drowsy * 0.9, lonely, hungerDroop, sulkDroop);
         if (lonely > 0.3 && now - S.lonelyAt > 45000) { S.lonelyAt = now; SFX.lonely(); }
 
         /* --- 眠気：放置で目が細くなり、やがて閉じる --- */
         const idleFor = now - S.lastInteract;
-        const drowsyT = S.sleeping ? 1 : (idleFor > 30000 ? Math.min(1, (idleFor - 30000) / 25000) : 0);
+        const stSleep = STAGES[S.stage]; // 小さい頃ほど早く眠くなる
+        const drowsyT = S.sleeping ? 1 : (idleFor > stSleep.sleepIdle ? Math.min(1, (idleFor - stSleep.sleepIdle) / 25000) : 0);
         S.drowsy += (drowsyT - S.drowsy) * lerpK(dt, 0.8);
-        if (!S.sleeping && idleFor > 55000) { S.sleeping = true; SFX.sleepy(); }
+        if (!S.sleeping && idleFor > stSleep.sleepFall) { S.sleeping = true; SFX.sleepy(); saveGrowth(); }
         if (S.sleeping) eye.openT = 0.06;
         else eye.openT = 1 - S.drowsy * 0.55;
 
@@ -1164,7 +1428,10 @@
 
         /* --- 視線：触れている指を見る。なければ生物っぽくゆらぐ --- */
         if (S.glance && now >= S.glance.until) S.glance = null;
-        if (pinch.active && pointers.size >= 2) { // 挟まれ中は二本指の中点を見る
+        if (now < S.sulkUntil && !ptr.down && !pinch.active) { // すねている間はプイッと横を向く
+          eye.gxT = S.sulkSide * 0.95;
+          eye.gyT = 0.15;
+        } else if (pinch.active && pointers.size >= 2) { // 挟まれ中は二本指の中点を見る
           const pts = [...pointers.values()];
           const mx = (pts[0].x + pts[1].x) / 2, my = (pts[0].y + pts[1].y) / 2;
           eye.gxT = Math.max(-1, Math.min(1, (mx / W - 0.5) * 2.2));
@@ -1183,6 +1450,11 @@
           const amp = reduceMotion ? 0.12 : 0.38;
           eye.gxT = (Math.random() * 2 - 1) * amp;
           eye.gyT = (Math.random() * 2 - 1) * amp * 0.6;
+          // さみしい／お腹が空いているときは、たまに大きく見上げる（構って・おねだり）
+          if ((S.loneliness > 0.55 || S.satiety < 0.32) && Math.random() < 0.45) {
+            eye.gxT = (Math.random() * 2 - 1) * 0.25;
+            eye.gyT = -0.9;
+          }
         }
         // ゆらぎ：小さなサイン波を目標に重ねる（生き物感）
         const sway = reduceMotion ? 0 : 0.05;
@@ -1229,6 +1501,7 @@
         }
 
         drawEyes(now);
+        drawSnack(now);
         drawZzz(now);
         drawSweat(now);
         drawHand();
