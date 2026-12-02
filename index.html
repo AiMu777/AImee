@@ -56,7 +56,7 @@
       <canvas id="eyeCanvas"></canvas>
       <canvas id="handCanvas"></canvas>
     </div>
-    <p class="sr-only">AImeeは、黒い画面にドットの目だけが浮かぶ相棒キャラクターです。はじめてのときはドットの卵が表示され、卵をなで続けるとヒビが入って、生まれた子の目の色は20色の中からランダムに決まります。タップで起こし、目の上をなでると喜び、画面の下の方をタップするとごはんを食べます。世話をすると少しずつ成長して、目の色や形、声の高さが変わっていきます。はじめて遊ぶときは、半透明のお手本の指が、なで方やごはんのあげ方を文字なしで実演します。世話の仕方の傾向によって、あまえんぼう・げんき・おっとり・ツンデレの4つの性格の癖が、行動や声の調子として少しずつ表れてきます。</p>
+    <p class="sr-only">AImeeは、黒い画面にドットの目だけが浮かぶ相棒キャラクターです。はじめてのときはドットの卵が表示され、卵をなで続けるとヒビが入って、生まれた子の目の色は20色の中からランダムに決まります。タップで起こし、目の上をなでると喜び、画面の下の方をタップするとごはんを食べます。世話をすると少しずつ成長して、目の色や形、声の高さが変わっていきます。はじめて遊ぶときは、半透明のお手本の指が、なで方やごはんのあげ方を文字なしで実演します。世話の仕方の傾向によって、あまえんぼう・げんき・おっとり・ツンデレの4つの性格の癖が、行動や声の調子、そして目の形の個性として少しずつ表れてきます。</p>
 
     <script>
       "use strict";
@@ -113,6 +113,14 @@
            表れは成長段階と蓄積量で強まり、段階が上がってもケア次第で
            ゆっくり移ろう（固定しきらない）。既存ユーザーはカウンタを
            今から蓄積し、過去分は推測で決めない
+         ・性格→目の形：性格ブレンドに応じて通常時（pill目）の形も少しずつ
+           個性化する（同じ係数 k で効かせ、なめらかに補間して追従させる）。
+           あまえんぼう＝丸み・少し大きく・間隔が狭い／げんき＝細長く背が
+           伸び角がシャキッと、弾みも大きめ／おっとり＝幅広で平たく外側が
+           少し垂れる／ツンデレ＝わずかに吊り目（左右ミラー）＋普段は少し
+           半目気味。ただしツンデレのデレ（ハート表示中）は傾きと半目が
+           抜けて丸く柔らかくなる。形は瞬き・∩・ハート等の土台形にも
+           一貫して効く
          ============================================================ */
       const stage = document.getElementById("stage");
       const eyeCv = document.getElementById("eyeCanvas");
@@ -588,6 +596,9 @@
         // --- 性格（ケア傾向カウンタ） ---
         care: { pet: 0, play: 0, feed: 0, poke: 0, neglect: 0 },
         tsunAwayUntil: 0, tsunAwaySide: 1, dereAt: 0,
+        // --- 性格による目の形（補間でなめらかに追従する現在値） ---
+        shape: { ew: 1, eh: 1, gap: 1, corner: 1, tilt: 0, droop: 0, open: 1, bounce: 1 },
+        dereK: 0,                    // デレ中（ハート表示中）の抜け具合 0..1（補間）
         // --- 卵と孵化 ---
         hatched: true,               // false の間は卵を表示（初回のみ loadGrowth で false になる）
         hatchProgress: 0,            // 孵化ゲージ 0..1（保存される）
@@ -864,6 +875,45 @@
           joyRate: mix(1, 1.15, 1.05, 0.8, 0.72),    // 嬉しさの上がり方（おっとり・ツンデレは穏やか／遅め）
         };
       }
+      /* ===== 性格 → 目の形の目標値 =====
+         行動パラメータと同じブレンド・同じ強さ係数 k で、通常時（pill目）の
+         形の癖を出す。「同じAImeeやけど形に癖がある」程度に抑えた倍率で、
+         成長段階の形（STAGES）と重ねて効く。現在値 S.shape はループ側で
+         ゆっくり補間して追従させるので、世話のたびに形が飛ぶことはない。
+           ew / eh / gap : 幅・高さ・間隔の倍率
+           corner        : 角の丸み（1 = pill の最大。げんきは少し角ばってシャキッと）
+           tilt          : 吊り目の傾き（rad、ツンデレのみ。左右ミラーで外側が上がる）
+           droop         : 外側の垂れ（おっとりのみ、0..1）
+           open          : 普段の開き具合（ツンデレは少し半目気味）
+           bounce        : 上下の弾みの大きさ（げんきは大きめ）
+         ツンデレのデレ（ハート表示中）は、S.dereK（補間済み）で傾き・半目・
+         角ばりが抜けて、丸く柔らかい形に寄る */
+      function persShapeTarget() {
+        const w = personalityWeights();
+        const inten = 0.15 + 0.85 * (Math.max(0, Math.min(3, S.visualStage)) / 3);
+        const sampleK = Math.min(1, w.total / 25);
+        const k = inten * sampleK;
+        const mix = (base, ama, genki, ottori, tsun) =>
+          base + k * (w.ama * (ama - base) + w.genki * (genki - base) + w.ottori * (ottori - base) + w.tsun * (tsun - base));
+        const dere = S.dereK;
+        let open = mix(1, 1.0, 1.03, 0.97, 0.86);       // ツンデレは少し半目、おっとりはほんの少し穏やか
+        let corner = mix(1, 1.0, 0.70, 1.0, 0.90);      // げんきは角がシャキッと
+        let tilt = 0.11 * k * w.tsun;                   // 吊り目はツンデレだけ（約6度まで）
+        if (dere > 0.001) { // デレの瞬間はツンデレの硬さが抜ける
+          tilt *= (1 - dere);
+          open += (1 - open) * dere;
+          corner += (1 - corner) * dere * 0.7;
+        }
+        return {
+          ew: mix(1, 1.06, 0.93, 1.11, 0.99),
+          eh: mix(1, 1.04, 1.11, 0.89, 0.95),
+          gap: mix(1, 0.93, 1.01, 1.03, 1.04),
+          corner, tilt,
+          droop: k * w.ottori,                          // おっとり：外側がほんの少し垂れる
+          open,
+          bounce: mix(1, 1.05, 1.7, 0.75, 1.0),
+        };
+      }
       const lerpK = (dt, speed) => 1 - Math.exp(-dt * speed); // フレームレート非依存の補間係数
       /* --- 二本指ピンチ（挟む→ブルン） ---
          active: 2本指で挟んでいる最中 / raw: 指間距離から求めた潰れ目標 0..1
@@ -888,11 +938,12 @@
         const ks = land ? 1.22 : 1;  // 横向き：目の大きさ
         const kg = land ? 1.45 : 1;  // 横向き：目の間隔
         const sp = stageParams();    // 成長段階で大きさ・丸み（縦横比）・間隔が変わる
+        const sh = S.shape;          // 性格の形の癖（成長段階の形と重ねて適用）
         return {
           cx: W / 2, cy: H / 2,
-          ew: Math.max(18, base * 0.135 * ks * sp.ew),   // pill の幅
-          eh: Math.max(40, base * 0.38 * ks * sp.eh),    // pill の高さ
-          gap: base * 0.205 * kg * sp.gap,               // 目の中心間隔の半分
+          ew: Math.max(18, base * 0.135 * ks * sp.ew * sh.ew),   // pill の幅
+          eh: Math.max(40, base * 0.38 * ks * sp.eh * sh.eh),    // pill の高さ
+          gap: base * 0.205 * kg * sp.gap * sh.gap,               // 目の中心間隔の半分
         };
       }
       const CYAN = "#35c8f2"; // 後方互換用（実際の描画色は eyeColorCSS()）
@@ -922,7 +973,7 @@
           if (p >= 1) { S.yawnStart = -1; }
           else yawnEnv = Math.sin(Math.PI * p);
         }
-        const openNow = Math.max(0.04, eye.open * (1 - blinkDip * 0.96));
+        const openNow = Math.max(0.04, eye.open * S.shape.open * (1 - blinkDip * 0.96)); // 性格の普段の開き具合（ツンデレの半目等）も土台に効く
         const squint = eye.squint;
         // お喋り中：フレーズの盛り上がりで少し見開き、小さく弾む（音と目の同期）
         const talkPulse = S.talkEnv * (0.5 + 0.5 * Math.sin(now * 0.045));
@@ -956,7 +1007,7 @@
         }
         let gapEff = g.gap * (1 - pinchSq * 0.42);
         let ox = eye.gx * g.ew * 0.55;
-        let oy = eye.gy * g.eh * 0.22 + eye.bobY + eye.bounce + talkBob + droop * g.eh * 0.045;
+        let oy = eye.gy * g.eh * 0.22 + eye.bobY + eye.bounce * S.shape.bounce + talkBob + droop * g.eh * 0.045;
         /* --- 力み震え（プルプル）：一番締めている状態（潰れ量が最大付近）でのみ、
                潰れ量に比例した小刻みな高周波振動を位置と形の両方に重ねる。
                最大でいちばん震え、最大付近未満では出ない --- */
@@ -985,7 +1036,6 @@
         // 嬉しさが上がると、通常の細目から ∩ 型の嬉しい閉じ目へ移行する度合い
         const joyArc = Math.pow(Math.max(0, Math.min(1, (S.joy - 0.30) / 0.70)), 1.25);
         const tiltNow = eye.tilt + (eye.dizzy > 0.001 ? Math.sin(now * 0.0044) * 0.07 * eye.dizzy : 0);
-        const cosT = Math.cos(tiltNow), sinT = Math.sin(tiltNow);
 
         /* --- LEDドットマトリクス描画 ---
            画面に固定した細かいドット格子のうち、pill型マスクの内側にある
@@ -1000,7 +1050,10 @@
           // ウインク中はその目だけ縦を潰す
           const ehS = (eye.winkSide === side) ? Math.max(3, eh * (1 - winkDip * 0.94)) : eh;
           const hw = ew / 2, hh = ehS / 2;
-          const r = Math.min(hw, hh); // pill の角丸半径
+          const r = Math.min(hw, hh) * S.shape.corner; // pill の角丸半径（性格で丸みが変わる）
+          // 吊り目（ツンデレ）：目ごとに左右ミラーの傾きを足す（外側が上がる）
+          const angS = tiltNow + side * S.shape.tilt;
+          const cosT = Math.cos(angS), sinT = Math.sin(angS);
           // 格子は画面座標に固定（目が動いてもドット位置は揺れない）
           // 探索範囲は ∩ 型アーチ／ハート／>< の分だけ少し広げる
           const bw = Math.max(hw, g.ew * 0.62) * (1 + eye.heart * 0.25 + eye.ouch * 0.15)
@@ -1017,8 +1070,10 @@
               const rx = cxp + rx0 * cosT + ry0 * sinT;
               const ry = cyp - rx0 * sinT + ry0 * cosT;
               // 角丸矩形（pill）の符号付き距離：内側が負
+              // おっとりの外垂れ：外側へ行くほど中心線が少し下がる（優しい形）
+              const droopShift = S.shape.droop * hh * 0.18 * Math.max(0, side * (rx - cxp) / Math.max(1, hw));
               const qx = Math.abs(rx - cxp) - (hw - r);
-              const qy = Math.abs(ry - cyp) - (hh - r);
+              const qy = Math.abs(ry - (cyp + droopShift)) - (hh - r);
               const ax = Math.max(qx, 0), ay = Math.max(qy, 0);
               let d = Math.hypot(ax, ay) + Math.min(Math.max(qx, qy), 0) - r;
               if (joyArc > 0.001) {
@@ -2033,6 +2088,16 @@
         S.visualStage += (S.stage - S.visualStage) * lerpK(dt, vRate);
         if (Math.abs(S.stage - S.visualStage) < 0.002) S.visualStage = S.stage;
         const PERS = persParams(); // このフレームの性格パラメータ（4性格ブレンド済み）
+        /* --- 性格による目の形：目標値へゆっくり補間して追従させる ---
+           デレ（ハート表示中）の抜け具合 dereK は少し速めに追従させ、
+           ハートが消えたら普段の形へゆっくり戻る */
+        S.dereK += ((now < S.heartUntil ? 1 : 0) - S.dereK) * lerpK(dt, 5);
+        if (Math.abs(S.dereK) < 0.002 && now >= S.heartUntil) S.dereK = 0;
+        const shapeT = persShapeTarget();
+        const shapeK = lerpK(dt, 1.1);
+        for (const key of ["ew", "eh", "gap", "corner", "tilt", "droop", "open", "bounce"]) {
+          S.shape[key] += (shapeT[key] - S.shape[key]) * shapeK;
+        }
         // 放置の蓄積：さみしさが高い時間が続くと「放置気味」の傾向が少しずつ貯まる
         if (S.loneliness > 0.8) S.care.neglect = Math.min(80, S.care.neglect + dt * 0.03);
         // 定期保存
@@ -2318,7 +2383,7 @@
         eye.ouch += (eye.ouchT - eye.ouch) * lerpK(dt, 16);
         eye.dizzy += (eye.dizzyT - eye.dizzy) * lerpK(dt, 5);
         eye.droop += (eye.droopT - eye.droop) * lerpK(dt, 2.2);
-        eye.bobY = reduceMotion ? 0 : Math.sin(now * 0.0016) * Math.min(W, H) * 0.006 * (1 - S.drowsy * 0.5);
+        eye.bobY = reduceMotion ? 0 : Math.sin(now * 0.0016) * Math.min(W, H) * 0.006 * (1 - S.drowsy * 0.5) * (1 + 0.7 * PERS.genki); // げんきな子は呼吸の上下も弾む
 
         /* --- 会話モードの独り言フレーズ（たまに・音だけ） --- */
         if (S.talkMode && !S.sleeping && idleFor > 20000 && now - lastIdleLineAt > 20000) {
