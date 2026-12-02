@@ -56,7 +56,7 @@
       <canvas id="eyeCanvas"></canvas>
       <canvas id="handCanvas"></canvas>
     </div>
-    <p class="sr-only">AImeeは、黒い画面にドットの目だけが浮かぶ相棒キャラクターです。はじめてのときはドットの卵が表示され、卵をなで続けるとヒビが入って、生まれた子の目の色は20色の中からランダムに決まります。タップで起こし、目の上をなでると喜び、画面の下の方をタップするとごはんを食べます。世話をすると少しずつ成長して、目の色や形、声の高さが変わっていきます。はじめて遊ぶときは、半透明のお手本の指が、なで方やごはんのあげ方を文字なしで実演します。</p>
+    <p class="sr-only">AImeeは、黒い画面にドットの目だけが浮かぶ相棒キャラクターです。はじめてのときはドットの卵が表示され、卵をなで続けるとヒビが入って、生まれた子の目の色は20色の中からランダムに決まります。タップで起こし、目の上をなでると喜び、画面の下の方をタップするとごはんを食べます。世話をすると少しずつ成長して、目の色や形、声の高さが変わっていきます。はじめて遊ぶときは、半透明のお手本の指が、なで方やごはんのあげ方を文字なしで実演します。世話の仕方の傾向によって、あまえんぼう・げんき・おっとり・ツンデレの4つの性格の癖が、行動や声の調子として少しずつ表れてきます。</p>
 
     <script>
       "use strict";
@@ -103,6 +103,16 @@
            リセット対象は発見フラグのみで、育成・色・成長・孵化状態は
            保持する。チュートリアルは孵化時の1回だけのままで、既存
            ユーザーへはアイドル時のヒントとしてゴーストが再び出る
+         ・性格：育て方の傾向で4つの性格（あまえんぼう／げんき／おっとり／
+           ツンデレ）がブレンドで形成される。撫で・遊び・ごはん・ポーク・
+           放置のケア傾向カウンタを保存し、スコア化して行動パラメータ
+           （構って頻度、ハート到達のしやすさ、フレーズのテンポと音程、
+           まばたき、あくび、すねやすさ、視線の付き方、自発行動の頻度、
+           起きたときの反応、ツンデレの不意打ちデレ）に反映する。
+           文字・数値では一切出さず、行動と音の癖だけで伝える。性格の
+           表れは成長段階と蓄積量で強まり、段階が上がってもケア次第で
+           ゆっくり移ろう（固定しきらない）。既存ユーザーはカウンタを
+           今から蓄積し、過去分は推測で決めない
          ============================================================ */
       const stage = document.getElementById("stage");
       const eyeCv = document.getElementById("eyeCanvas");
@@ -253,18 +263,21 @@
         try {
           const n = Math.max(1, Math.round(opts.n + (Math.random() * 2 - 1)));
           let t = actx.currentTime + 0.02;
-          let f = opts.base * pitchMul() * (0.92 + Math.random() * 0.16);
+          // 性格の癖：フレーズ全体のテンポと音程傾向に薄く混ぜる
+          let tempoK = 1, pitchK = 1;
+          try { const PP = persParams(); tempoK = PP.tempo; pitchK = PP.pitch; } catch (e) {}
+          let f = opts.base * pitchMul() * pitchK * (0.92 + Math.random() * 0.16);
           const startMs = performance.now();
           for (let i = 0; i < n; i++) {
             const last = i === n - 1;
-            const dur = opts.stepDur * (0.75 + Math.random() * 0.6);
+            const dur = opts.stepDur * tempoK * (0.75 + Math.random() * 0.6);
             const drift = (Math.random() * 2 - 1) * (opts.spread || 0.25);
             const trend = (opts.rise || 0) * (last ? 0.55 : 0.18);
             const f1 = Math.max(120, Math.min(2400, f * (1 + drift + trend)));
             const wob = Math.random() < 0.35 ? (Math.random() < 0.5 ? 1.25 : 0.8) : 0;
             chirp(t, f, f1, dur, opts.type, opts.vol, wob);
             f = f1;
-            t += dur + (opts.gap || 0.03) * (0.6 + Math.random() * 0.9);
+            t += dur + (opts.gap || 0.03) * tempoK * (0.6 + Math.random() * 0.9);
           }
           // 喋っている間は目も連動させる（ループ側が talkUntil / talkEnv を読む）
           S.talkUntil = Math.max(S.talkUntil, startMs + (t - actx.currentTime) * 1000);
@@ -439,6 +452,10 @@
           if (!sfxReady("call", 5000)) return;
           speak({ n: 2, base: 720, rise: 0.75, stepDur: 0.10, gap: 0.05, type: "triangle", vol: 0.20, spread: 0.12 });
         },
+        dere() {           // ツンデレのデレ：不意打ちの、柔らかく甘い特別フレーズ
+          if (!sfxReady("dere", 3000)) return;
+          speak({ n: 3, base: 660, rise: 0.4, stepDur: 0.13, gap: 0.055, type: "triangle", vol: 0.21, spread: 0.10 });
+        },
         celebrate() {      // 成長の瞬間：キラキラ跳ねる記念フレーズ
           if (!ensureAudio()) return;
           try {
@@ -568,6 +585,9 @@
         snack: null, munchUntil: 0, growthUntil: 0, sulkUntil: 0, sulkSide: 1,
         growlAt: 0, callAt: 0, reunionPending: false, awayMs: 0,
         lastSaveAt: 0, bondCooldownAt: 0,
+        // --- 性格（ケア傾向カウンタ） ---
+        care: { pet: 0, play: 0, feed: 0, poke: 0, neglect: 0 },
+        tsunAwayUntil: 0, tsunAwaySide: 1, dereAt: 0,
         // --- 卵と孵化 ---
         hatched: true,               // false の間は卵を表示（初回のみ loadGrowth で false になる）
         hatchProgress: 0,            // 孵化ゲージ 0..1（保存される）
@@ -701,6 +721,7 @@
             stage: S.stage, bond: S.bond, satiety: S.satiety,
             loneliness: S.loneliness, lastSeen: Date.now(),
             hatched: S.hatched, hatchProgress: S.hatchProgress, colorId: S.colorId,
+            care: S.care,
             disc: S.disc,
             discResetV2: true, // この版以降の保存には常に移行マーカーを書く
           }));
@@ -750,6 +771,15 @@
           } else {
             S.hatched = true; S.hatchProgress = 1; S.colorId = -1; S.legacyColor = true;
           }
+          // ケア傾向カウンタの復元：この機能より前の保存には無いので、
+          // その場合は 0 から今後の世話で蓄積する（過去分は推測で決めない）
+          if (d.care && typeof d.care === "object") {
+            S.care = {
+              pet: Math.max(0, +d.care.pet || 0), play: Math.max(0, +d.care.play || 0),
+              feed: Math.max(0, +d.care.feed || 0), poke: Math.max(0, +d.care.poke || 0),
+              neglect: Math.max(0, +d.care.neglect || 0),
+            };
+          }
           S.stage = Math.max(0, Math.min(3, d.stage | 0));
           S.visualStage = S.stage;
           S.bond = Math.max(0, +d.bond || 0);
@@ -762,7 +792,11 @@
             S.satiety = Math.max(0, S.satiety - hrs * 0.11);      // 約9時間で空腹に
             S.loneliness = Math.min(1, S.loneliness + hrs * 0.16); // 約6時間で最大にさみしく
           }
-          if (S.hatched && away > 2 * 3600000) S.reunionPending = true; // 久しぶりの再会
+          if (S.hatched && away > 2 * 3600000) {
+            S.reunionPending = true; // 久しぶりの再会
+            // 長く会えなかった分は「放置気味」の傾向として少しだけ蓄積する
+            S.care.neglect = Math.min(80, S.care.neglect + Math.min(24, hrs * 0.8));
+          }
         } catch (e) {}
       }
       loadGrowth();
@@ -783,6 +817,52 @@
           S.heartUntil = now + 1600;
           saveGrowth();
         }
+      }
+      /* ===== 性格：ケア傾向カウンタ → 4性格のスコア → 行動パラメータ =====
+         カウンタの意味：
+           pet  頭なでなでの回数 → あまえんぼう
+           play 遊び成功の回数（ピンチ／グルグル／ダブルタップ） → げんき
+           feed ごはんの回数＋穏やかな接触の割合 → おっとり
+           poke 目ポーク・連打の回数、neglect 放置の蓄積 → ツンデレ
+         スコアは割合（ブレンド）に直し、表れの強さは「蓄積量」と
+         「成長段階」で決める。段階3でも完全には固定せず、ケアが
+         変わればスコアがゆっくり移ろう（drift）余地を残す */
+      function personalityWeights() {
+        const c = S.care || { pet: 0, play: 0, feed: 0, poke: 0, neglect: 0 };
+        const total = c.pet + c.play + c.feed + c.poke;
+        const calmRatio = total > 0 ? (c.pet + c.feed) / total : 0; // 刺激の少ない接触の割合
+        const ama = c.pet;
+        const genki = c.play * 1.15;
+        const ottori = c.feed * 1.05 + calmRatio * total * 0.35;
+        const tsun = c.poke * 1.7 + Math.min(30, c.neglect) * 0.8;
+        const sum = ama + genki + ottori + tsun;
+        if (sum <= 0) return { ama: 0, genki: 0, ottori: 0, tsun: 0, total: 0 };
+        return { ama: ama / sum, genki: genki / sum, ottori: ottori / sum, tsun: tsun / sum, total };
+      }
+      function persParams() {
+        const w = personalityWeights();
+        // 表れの強さ：段階0は薄く、段階が上がるほど強く。蓄積が少ない間も薄い
+        const inten = 0.15 + 0.85 * (Math.max(0, Math.min(3, S.visualStage)) / 3);
+        const sampleK = Math.min(1, w.total / 25);
+        const k = inten * sampleK;
+        const mix = (base, ama, genki, ottori, tsun) =>
+          base + k * (w.ama * (ama - base) + w.genki * (genki - base) + w.ottori * (ottori - base) + w.tsun * (tsun - base));
+        return {
+          k,
+          ama: w.ama * k, genki: w.genki * k, ottori: w.ottori * k, tsun: w.tsun * k, // 実効の強さ 0..1
+          callInt: mix(1, 0.5, 0.9, 1.2, 1.35),      // 構ってアピールの間隔（小さいほど頻繁）
+          heartTime: mix(3.2, 2.1, 3.0, 3.7, 4.4),   // ハート到達までの最大キープ秒
+          spontInt: mix(1, 0.8, 0.5, 1.25, 1.1),     // 自発的な声の間隔
+          tempo: mix(1, 1.12, 0.78, 1.38, 1.0),      // フレーズのテンポ（大きいほどゆったり）
+          pitch: mix(1, 1.05, 1.06, 0.93, 1.0),      // フレーズの音程傾向
+          blinkDur: mix(1, 1.0, 0.85, 1.55, 1.05),   // まばたきの長さ
+          blinkInt: mix(1, 0.95, 0.9, 1.35, 1.05),   // まばたきの間隔
+          yawnInt: mix(1, 1.0, 1.1, 0.55, 1.0),      // あくびの間隔（小さいほど多め）
+          sulkMul: mix(1, 0.65, 0.8, 0.7, 2.4),      // すねやすさ
+          glanceMul: mix(1, 2.3, 1.1, 1.0, 0.8),     // 撫で終わりに指を目で追う長さ
+          winkInt: mix(1, 0.9, 0.55, 1.2, 1.1),      // 自発ウインクの間隔
+          joyRate: mix(1, 1.15, 1.05, 0.8, 0.72),    // 嬉しさの上がり方（おっとり・ツンデレは穏やか／遅め）
+        };
       }
       const lerpK = (dt, speed) => 1 - Math.exp(-dt * speed); // フレームレート非依存の補間係数
       /* --- 二本指ピンチ（挟む→ブルン） ---
@@ -1083,7 +1163,7 @@
         setTimeout(() => { try { SFX.munch(); } catch (e) {} }, 560);
         wake(now);
         saveGrowth();
-        if (!fromDemo) { discover("feed"); tutGesture("feed", now); } // ユーザー自身のごはんだけ発見扱い
+        if (!fromDemo) { S.care.feed += 1; discover("feed"); tutGesture("feed", now); } // ユーザー自身のごはんだけ発見・ケア傾向扱い
       }
 
       /* ============================================================
@@ -1440,6 +1520,15 @@
         if (S.sleeping) {
           S.sleeping = false; S.justWoke = true;
           addBond(1.2, now); // 起こしてもらえた
+          // げんきな子は、起こされたときの反応が大きい（大きく見開く＋嬉しい声が出やすい）
+          try {
+            const PP = persParams();
+            if (PP.genki > 0.22) {
+              eye.wideT = 1 + 0.32 * PP.genki;
+              setTimeout(() => { if (S.expr !== "surprise") eye.wideT = 1; }, 650 + 600 * PP.genki);
+              if (Math.random() < 0.55 * PP.genki) setTimeout(() => { try { SFX.happy(true); } catch (e) {} }, 320);
+            }
+          } catch (e) {}
           if (S.reunionPending) { // 久しぶりの再会：喜びを大きく出す
             S.reunionPending = false;
             S.heartUntil = now + 1300;
@@ -1448,9 +1537,17 @@
         }
       }
       function surprise(now) {
-        S.expr = "surprise"; S.exprUntil = now + 650;
-        eye.wideT = 1.25;
-        SFX.surprise();
+        // ツンデレな子は反応が少し遅れて出る（素っ気なさの癖）
+        let delay = 0;
+        try { const PP = persParams(); if (PP.tsun > 0.3) delay = 150 * PP.tsun; } catch (e) {}
+        if (delay > 40) {
+          SFX.surprise();
+          setTimeout(() => { S.expr = "surprise"; S.exprUntil = performance.now() + 650; eye.wideT = 1.25; }, delay);
+        } else {
+          S.expr = "surprise"; S.exprUntil = now + 650;
+          eye.wideT = 1.25;
+          SFX.surprise();
+        }
         wake(now);
       }
       function startYawn(now, fromDrowsy) {
@@ -1482,6 +1579,15 @@
         S.petHeat = Math.min(6, S.petHeat + heatGain);
         lastPetAt = now;
         wake(now);
+        S.care.pet += 1; // ケア傾向：撫で（あまえんぼう寄り）
+        // ツンデレの素っ気なさ：撫でられても、たまにプイッと視線をそらす
+        try {
+          const PP = persParams();
+          if (PP.tsun > 0.3 && Math.random() < 0.12 * PP.tsun) {
+            S.tsunAwayUntil = now + 1100;
+            S.tsunAwaySide = Math.random() < 0.5 ? -1 : 1;
+          }
+        } catch (e) {}
         // 構って応答：さみしいときの撫では仲良し度が大きく上がり、さみしさが解ける
         if (S.loneliness > 0.5) { addBond(2.6, now); S.loneliness = Math.max(0, S.loneliness - 0.13); }
         else { addBond(0.55, now); S.loneliness = Math.max(0, S.loneliness - 0.04); }
@@ -1583,6 +1689,7 @@
             pinch.springAt = performance.now();
             SFX.boyon(rel);
             wake(performance.now());
+            S.care.play += 1; // ケア傾向：遊び（げんき寄り）
             addBond(2.5, performance.now()); // 一緒に遊んだ
             S.loneliness = Math.max(0, S.loneliness - 0.06);
             discover("pinch"); tutGesture("pinch", performance.now());
@@ -1605,8 +1712,10 @@
           if (inEyeZone(ptr.x, ptr.y, 0.9)) {
             S.tapStreak = S.tapStreak.filter(t => now - t < 1100);
             S.tapStreak.push(now);
+            S.care.poke += 0.5; // ケア傾向：目ポーク
             if (S.tapStreak.length >= 4) {
               S.tapStreak = [];
+              S.care.poke += 1; // ケア傾向：連打（ツンデレ寄り）
               S.ouchUntil = now + 800;
               SFX.ouch();
               wake(now);
@@ -1628,6 +1737,7 @@
             spawnSweat(now);
             SFX.panic();
             wake(now);
+            S.care.play += 1; // ケア傾向：遊び（げんき寄り）
             discover("dtap"); tutGesture("dtap", now);
           } else {
             lastTapAt = now; lastTapX = ptr.x; lastTapY = ptr.y;
@@ -1638,7 +1748,7 @@
         }
         // 撫で終わり：指のあった方を一度見て、ゆっくり1回瞬きする
         if (S.joy > 0.22) {
-          S.glance = { x: ptr.x, y: ptr.y, until: now + 850 };
+          S.glance = { x: ptr.x, y: ptr.y, until: now + 850 * persParams().glanceMul }; // あまえんぼうは指を長く目で追う
           S.slowBlinkAt = now + 900;
           if (S.joy > 0.4 && Math.random() < 0.6) SFX.happy(); // 余韻の小さな音
         }
@@ -1922,6 +2032,9 @@
         const vRate = now < S.growthUntil ? 1.6 : 0.8;
         S.visualStage += (S.stage - S.visualStage) * lerpK(dt, vRate);
         if (Math.abs(S.stage - S.visualStage) < 0.002) S.visualStage = S.stage;
+        const PERS = persParams(); // このフレームの性格パラメータ（4性格ブレンド済み）
+        // 放置の蓄積：さみしさが高い時間が続くと「放置気味」の傾向が少しずつ貯まる
+        if (S.loneliness > 0.8) S.care.neglect = Math.min(80, S.care.neglect + dt * 0.03);
         // 定期保存
         if (now - S.lastSaveAt > 15000) saveGrowth();
         /* 空腹の合図：力ない垂れ目は droop 計算側で加算。お腹の音とおねだり視線 */
@@ -1931,17 +2044,24 @@
           eye.gyT = -0.9; eye.gxT = (Math.random() * 0.4 - 0.2); // 上目づかいのおねだり
         }
         /* 構っての合図：さみしいほど小さく鳴く頻度が上がり、目が大きく見上げる */
-        if (!S.sleeping && S.loneliness > 0.55 && now > S.callAt && !ptr.down && now >= S.talkUntil && now >= S.dizzyUntil) {
-          S.callAt = now + (S.loneliness > 0.85 ? 14000 : 26000) + Math.random() * 14000;
+        if (!S.sleeping && S.loneliness > 0.55 - 0.15 * PERS.ama && now > S.callAt && !ptr.down && now >= S.talkUntil && now >= S.dizzyUntil) {
+          S.callAt = now + ((S.loneliness > 0.85 ? 14000 : 26000) + Math.random() * 14000) * PERS.callInt;
           SFX.call();
           eye.gyT = -1; eye.wideT = 1.12;
           setTimeout(() => { if (S.expr !== "surprise") eye.wideT = 1; }, 900);
         }
         /* すねる：さみしさ最大が続いたら、しばらく視線をプイッと逸らす */
-        if (!S.sleeping && S.loneliness >= 0.99 && now >= S.sulkUntil && Math.random() < dt * 0.05) {
+        if (!S.sleeping && S.loneliness >= 0.99 - 0.22 * PERS.tsun && now >= S.sulkUntil && Math.random() < dt * 0.05 * PERS.sulkMul) {
           S.sulkUntil = now + 7000;
           S.sulkSide = Math.random() < 0.5 ? -1 : 1;
           S.loneliness = 0.82;
+        }
+        /* ツンデレのデレ：普段はすねたり視線を逸らしたりでも、たまに不意打ちで
+           ハート目＋柔らかい特別フレーズが出る（罰や罪悪感の演出ではなく、ご褒美として） */
+        if (PERS.tsun > 0.3 && !S.sleeping && now - S.lastInteract > 5000 && now > S.dereAt && !ptr.down && !pinch.active && Math.random() < dt * 0.014 * PERS.tsun) {
+          S.dereAt = now + 50000 + Math.random() * 70000;
+          S.heartUntil = now + 1300;
+          SFX.dere();
         }
 
         /* --- ピンチの潰れ量：挟んでいる間は目標へゆっくり追従（気持ちいい遅れ）、
@@ -2009,6 +2129,7 @@
                 S.dizzyDir = spinAngle > 0 ? 1 : -1;
                 SFX.dizzy();
                 wake(now);
+                S.care.play += 1; // ケア傾向：遊び（げんき寄り）
                 discover("spin"); tutGesture("spin", now);
                 addBond(2.5, now); // 一緒に遊んだ
                 S.loneliness = Math.max(0, S.loneliness - 0.06);
@@ -2031,7 +2152,7 @@
           let rate = 0.30 + 0.55 * speedBoost;
           if (S.joy > 0.55) rate *= 0.32; // ∩ になり始めたらゆっくりに
           if (S.joy > 0.80) rate *= 0.45; // ハート域に近づくほどさらにゆっくり
-          S.joy = Math.min(1, S.joy + dt * rate);
+          S.joy = Math.min(1, S.joy + dt * rate * PERS.joyRate);
         } else if (now - lastPetAt > 1200) {
           S.joy = Math.max(0, S.joy - dt * 0.30); // 余韻（約1.2秒）のあと、ゆっくり通常へ
         }
@@ -2039,7 +2160,7 @@
         if (S.joyPeakDone) {
           S.heartCharge = 0;
         } else if (pettingNow && S.joy >= 0.97) {
-          S.heartCharge = Math.min(1, S.heartCharge + dt / 3.2); // 約3.2秒キープでハートへ
+          S.heartCharge = Math.min(1, S.heartCharge + dt / PERS.heartTime); // 最大キープでハートへ（必要時間は性格で前後：あまえんぼうは短く、ツンデレは長い）
         } else {
           // 撫でが弱まった／止まったら、蓄積は少しずつリセットされる
           S.heartCharge = Math.max(0, S.heartCharge - dt * 0.45);
@@ -2109,26 +2230,26 @@
           S.yawnPendingAt = 0;
           if (!S.sleeping && !pinch.active) startYawn(now, false);
         }
-        if (!S.sleeping && S.drowsy > 0.5 && S.yawnStart < 0 && now > S.yawnAt &&
+        if (!S.sleeping && S.drowsy > 0.5 - 0.12 * PERS.ottori && S.yawnStart < 0 && now > S.yawnAt &&
             now >= S.dizzyUntil && !pinch.active && !ptr.down) {
           startYawn(now, true);
-          S.yawnAt = now + 18000 + Math.random() * 16000; // 次のあくびはしばらく先
+          S.yawnAt = now + (18000 + Math.random() * 16000) * PERS.yawnInt; // 次のあくびはしばらく先（おっとりは間隔が短め）
         }
 
         /* --- まばたき予約（眠いほどゆっくり・頻繁） --- */
         if (S.slowBlinkAt && now >= S.slowBlinkAt) { // 撫で終わりの、ゆっくり1回瞬き
           S.slowBlinkAt = 0;
-          if (S.blinkStart < 0 && !S.sleeping) { S.blinkStart = now; S.blinkDur = 640; S.blinkAt = now + 3200; }
+          if (S.blinkStart < 0 && !S.sleeping) { S.blinkStart = now; S.blinkDur = 640 * PERS.blinkDur; S.blinkAt = now + 3200; }
         }
         if (S.blinkStart < 0 && now > S.blinkAt && !S.sleeping) {
           S.blinkStart = now;
-          S.blinkDur = 140 + S.drowsy * 260;
-          S.blinkAt = now + (2400 + Math.random() * 3000) * (1 - S.drowsy * 0.45);
+          S.blinkDur = (140 + S.drowsy * 260) * PERS.blinkDur;
+          S.blinkAt = now + (2400 + Math.random() * 3000) * (1 - S.drowsy * 0.45) * PERS.blinkInt;
         }
 
         /* --- 自発ウインク：たまに片目だけ短く閉じる --- */
         if (!S.sleeping && S.drowsy < 0.3 && S.blinkStart < 0 && now > S.winkAt) {
-          S.winkAt = now + 6000 + Math.random() * 9000;
+          S.winkAt = now + (6000 + Math.random() * 9000) * PERS.winkInt;
           S.winkStart = now;
           eye.winkSide = Math.random() < 0.5 ? -1 : 1;
           if (Math.random() < 0.4) SFX.wink();
@@ -2146,6 +2267,9 @@
         if (now < S.sulkUntil && !ptr.down && !pinch.active) { // すねている間はプイッと横を向く
           eye.gxT = S.sulkSide * 0.95;
           eye.gyT = 0.15;
+        } else if (now < S.tsunAwayUntil && ptr.down) { // ツンデレ：撫でられている最中でも、たまにプイッと視線を逸らす
+          eye.gxT = S.tsunAwaySide * 0.9;
+          eye.gyT = 0.1;
         } else if (pinch.active && pointers.size >= 2) { // 挟まれ中は二本指の中点を見る
           const pts = [...pointers.values()];
           const mx = (pts[0].x + pts[1].x) / 2, my = (pts[0].y + pts[1].y) / 2;
@@ -2211,10 +2335,10 @@
             now >= S.spontAt && now >= S.talkUntil && idleFor > 4000) {
           if (S.sleeping) {
             SFX.murmur(true);
-            S.spontAt = now + 60000 + Math.random() * 60000;
+            S.spontAt = now + (60000 + Math.random() * 60000) * PERS.spontInt;
           } else {
             SFX.murmur(false);
-            S.spontAt = now + 25000 + Math.random() * 45000;
+            S.spontAt = now + (25000 + Math.random() * 45000) * PERS.spontInt;
           }
         }
 
