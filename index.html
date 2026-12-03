@@ -56,7 +56,7 @@
       <canvas id="eyeCanvas"></canvas>
       <canvas id="handCanvas"></canvas>
     </div>
-    <p class="sr-only">AImeeは、黒い画面にドットの目だけが浮かぶ相棒キャラクターです。はじめてのときはドットの卵が表示され、卵をなで続けるとヒビが入って、生まれた子の目の色は20色の中からランダムに決まります。タップで起こし、目の上をなでると喜び、画面の下の方をタップするとごはんを食べます。3本以上の指で画面を覆ってから離すと「ばあ」と大きく開いて喜び、目のまわりを小刻みにジグザグこするとくすぐったくて笑い、目以外の場所に指を置いたままじっとしていると目が指のそばへ寄ってきます。世話をすると少しずつ成長して、目の色や形、声の高さが変わっていきます。はじめて遊ぶときは、半透明のお手本の指が、なで方やごはんのあげ方を文字なしで実演します。世話の仕方の傾向によって、あまえんぼう・げんき・おっとり・ツンデレの4つの性格の癖が、行動や声の調子、そして目の形の個性として少しずつ表れてきます。</p>
+    <p class="sr-only">AImeeは、黒い画面にドットの目だけが浮かぶ相棒キャラクターです。はじめてのときはドットの卵が表示され、卵をなで続けるとヒビが入って、生まれた子の目の色は20色の中からランダムに決まります。タップで起こし、目の上をなでると喜び、画面の下の方をタップするとごはんを食べます。世話をすると少しずつ成長して、目の色や形、声の高さが変わっていきます。はじめて遊ぶときは、半透明のお手本の指が、なで方やごはんのあげ方を文字なしで実演します。世話の仕方の傾向によって、あまえんぼう・げんき・おっとり・ツンデレの4つの性格の癖が、行動や声の調子、そして目の形の個性として少しずつ表れてきます。</p>
 
     <script>
       "use strict";
@@ -113,25 +113,6 @@
            表れは成長段階と蓄積量で強まり、段階が上がってもケア次第で
            ゆっくり移ろう（固定しきらない）。既存ユーザーはカウンタを
            今から蓄積し、過去分は推測で決めない
-         ・直感ジェスチャー3種（文字なし・初めてでも分かるものだけ）：
-           (1) 手を覆って「ばあ」：3本以上の指（または大きな接触面積）で
-           画面を約0.4秒覆うと目が隠れるように縮んで消え、覆っている間は
-           こもった小さな音がする。指を一斉に離すと目が大きく開いて弾み、
-           嬉しいフレーズが鳴る（遊び＝げんき寄り）。
-           (2) こちょこちょ：目の周辺で短いジグザグ往復（速い方向反転）を
-           約0.8秒続けると笑い出す。目が波打つ∩∩になって小刻みに震え、
-           速く高い電子音が鳴る。こすり続けている間は笑い続け、やめると
-           少し余韻で止まる（遊び＝げんき寄り）。
-           (3) 指に寄ってくる：1本指を目以外の場所に置いたままほぼ静止
-           して約2.5秒経つと、視線が指へ向き両目がゆっくり指の近くへ
-           寄ってくる（移動量に上限あり）。近くで穏やかな瞬き＋柔らかい
-           音。離すと目はゆっくり元の位置へ戻る。目そのものの長押しは
-           従来どおり会話モードで競合させない（穏やかな接触として
-           おっとり／あまえんぼう寄りにも加算）。
-           3種とも発見フラグとゴーストお手本ヒントの対象（ばあの実演は
-           3本ゴーストで覆う動きを見せる）。通常のタップ・撫で・ピンチ
-           では誤発火しないよう、覆いは3本以上＋継続時間、こちょこちょは
-           反転回数＋速さ＋区間長、寄ってくるは静止＋目以外＋単指で判定する
          ・性格→目の形：性格ブレンドに応じて通常時（pill目）の形も少しずつ
            個性化する（同じ係数 k で効かせ、なめらかに補間して追従させる）。
            あまえんぼう＝丸み・少し大きく・間隔が狭い／げんき＝細長く背が
@@ -546,43 +527,6 @@
             } catch (e) {} }, 220);
           } catch (e) {}
         },
-        coverMuffle() {    // 覆われている間：手の向こうでこもった小さな音（ローパス強め・控えめ）
-          if (!sfxReady("coverMuffle", 1100)) return;
-          if (!ensureAudio()) return;
-          try {
-            const t0 = actx.currentTime + 0.02;
-            const o = actx.createOscillator(), g = actx.createGain(), flt = actx.createBiquadFilter();
-            flt.type = "lowpass"; flt.frequency.value = 520; flt.Q.value = 0.7;
-            o.type = "triangle";
-            o.frequency.setValueAtTime(420, t0);
-            o.frequency.exponentialRampToValueAtTime(560, t0 + 0.12);
-            o.frequency.exponentialRampToValueAtTime(470, t0 + 0.26);
-            g.gain.setValueAtTime(0, t0);
-            g.gain.linearRampToValueAtTime(0.11, t0 + 0.04);
-            g.gain.setValueAtTime(0.11, t0 + 0.17);
-            g.gain.linearRampToValueAtTime(0, t0 + 0.28);
-            o.connect(flt); flt.connect(g); g.connect(master);
-            o.start(t0); o.stop(t0 + 0.35);
-          } catch (e) {}
-        },
-        peek() {           // 「ばあ！」：弾けるポップ＋嬉しいフレーズ
-          if (!sfxReady("peek", 700)) return;
-          if (!ensureAudio()) return;
-          try {
-            const t0 = actx.currentTime + 0.02;
-            chirp(t0, 300, 980, 0.10, "triangle", 0.30, 0);
-            setTimeout(() => { try { speak({ n: 4, base: 920, rise: 0.65, stepDur: 0.06, gap: 0.02, type: "square", vol: 0.29, spread: 0.26 }); } catch (e) {} }, 70);
-            S.talkUntil = Math.max(S.talkUntil, performance.now() + 420);
-          } catch (e) {}
-        },
-        tickle() {         // こちょこちょの笑い：速く高い、跳ねる電子音フレーズ（笑い続けている間は繰り返し呼ばれる）
-          if (!sfxReady("tickle", 620)) return;
-          speak({ n: 5, base: 1080 + Math.random() * 160, rise: 0.35, stepDur: 0.042, gap: 0.014, type: "square", vol: 0.26, spread: 0.36 });
-        },
-        snuggle() {        // 指に寄ってきたとき：柔らかく穏やかな短いフレーズ
-          if (!sfxReady("snuggle", 2500)) return;
-          speak({ n: 2, base: 540, rise: 0.22, stepDur: 0.14, gap: 0.06, type: "triangle", vol: 0.19, spread: 0.10 });
-        },
       };
 
       /* ============================================================
@@ -602,8 +546,6 @@
         ouch: 0, ouchT: 0,           // >< ギュッと閉じへの移行 0..1
         dizzy: 0, dizzyT: 0,         // 目が回る（渦巻きマスク）への移行 0..1
         droop: 0.9, droopT: 0.9,     // 垂れ目（眠気・寂しさ）0..1（起動直後は睡眠中なので垂れた状態から）
-        tickle: 0, tickleT: 0,       // こちょこちょ笑い（波打つ∩∩）への移行 0..1
-        cover: 0, coverT: 0,         // 手で覆われて隠れる 0..1（1でほぼ消える）
         winkSide: 0,                 // ウインク中の目（-1 左 / 1 右 / 0 なし）
       };
       const S = {
@@ -633,17 +575,6 @@
         dizzyDir: 1,                 // 渦の回転方向（指を回した方向に合わせる）
         wasDizzy: false,             // 目が回っていたか（回復時の瞬き用）
         eyeRubUntil: 0,              // 目の上をこすられている間（控えめな細目用）
-        // --- 直感ジェスチャー3種 ---
-        tickleUntil: 0,              // こちょこちょ笑いの期限（こすり続けると延びる）
-        tickling: false,             // 今まさに笑っているか（ケア加算を1回だけにする）
-        coverSince: 0,               // 覆い始めた時刻（0 = 覆っていない）
-        coverActive: false,          // 約0.4秒覆い続けて「隠れた」状態に入ったか
-        coverDemoUntil: 0,           // お手本実演で覆っている期限
-        peekBounceAt: 0,             // 「ばあ！」の弾み開始時刻
-        snuggleActive: false,        // 指に寄ってきている最中か
-        snuggleOX: 0, snuggleOY: 0,  // 目全体の寄りオフセット（現在値・補間）
-        snuggleTX: 0, snuggleTY: 0,  // 目全体の寄りオフセット（目標値）
-        snuggleDemo: null,           // お手本実演中の寄り先 {x, y, until}
         lonelyAt: 0,                 // 寂しげフレーズの最終再生時刻
         winkAt: performance.now() + 5000, // 次の自発ウインク
         winkStart: -1,               // ウインク開始時刻
@@ -679,7 +610,7 @@
         shellParts: [],              // 孵化時に飛ぶ殻の破片ドット
         hatchingUntil: 0,            // 孵化演出の期限
         // --- お手本チュートリアル／発見フラグ ---
-        disc: null,                  // ジェスチャー発見フラグ {pet, feed, pinch, spin, dtap, long, peek, tickle, snuggle}（loadGrowth で初期化）
+        disc: null,                  // ジェスチャー発見フラグ {pet, feed, pinch, spin, dtap, long}（loadGrowth で初期化）
         discResetV2: false,          // 移行マーカー：true なら discResetV2 移行は適用済み（二度目のリセットをしない）
         discResetPendingSave: false, // 今回の読み込みでリセットしたので、読み込み直後にマーカーを即保存する必要がある
         lastTouchAt: performance.now(), // 最後にユーザーが触れた時刻（卵ヒントの放置判定）
@@ -814,7 +745,7 @@
             // 保存データがない初回：卵から始める（ジェスチャーは全て未発見）。
             // 移行は不要なのでマーカー適用済みにしておく（初回保存で書かれる）
             S.hatched = false; S.hatchProgress = 0; S.colorId = -1; S.legacyColor = false;
-            S.disc = { pet: false, feed: false, pinch: false, spin: false, dtap: false, long: false, peek: false, tickle: false, snuggle: false };
+            S.disc = { pet: false, feed: false, pinch: false, spin: false, dtap: false, long: false };
             S.discResetV2 = true;
             return;
           }
@@ -832,12 +763,12 @@
           if (d.discResetV2) {
             S.discResetV2 = true;
             if (d.disc && typeof d.disc === "object") {
-              S.disc = { pet: !!d.disc.pet, feed: !!d.disc.feed, pinch: !!d.disc.pinch, spin: !!d.disc.spin, dtap: !!d.disc.dtap, long: !!d.disc.long, peek: !!d.disc.peek, tickle: !!d.disc.tickle, snuggle: !!d.disc.snuggle };
+              S.disc = { pet: !!d.disc.pet, feed: !!d.disc.feed, pinch: !!d.disc.pinch, spin: !!d.disc.spin, dtap: !!d.disc.dtap, long: !!d.disc.long };
             } else {
-              S.disc = { pet: false, feed: false, pinch: false, spin: false, dtap: false, long: false, peek: false, tickle: false, snuggle: false };
+              S.disc = { pet: false, feed: false, pinch: false, spin: false, dtap: false, long: false };
             }
           } else {
-            S.disc = { pet: false, feed: false, pinch: false, spin: false, dtap: false, long: false, peek: false, tickle: false, snuggle: false };
+            S.disc = { pet: false, feed: false, pinch: false, spin: false, dtap: false, long: false };
             S.discResetV2 = true;
             S.discResetPendingSave = true; // 育成まわりを復元し終えた直後に即保存してマーカーを永続化する
           }
@@ -880,7 +811,7 @@
         } catch (e) {}
       }
       loadGrowth();
-      if (!S.disc) { S.disc = { pet: false, feed: false, pinch: false, spin: false, dtap: false, long: false, peek: false, tickle: false, snuggle: false }; S.discResetV2 = true; } // 復元できなかった場合も未発見扱い（お手本ヒントが出る側に倒す）
+      if (!S.disc) { S.disc = { pet: false, feed: false, pinch: false, spin: false, dtap: false, long: false }; S.discResetV2 = true; } // 復元できなかった場合も未発見扱い（お手本ヒントが出る側に倒す）
       // discResetV2 移行でリセットした場合は、定期保存（15秒周期）を待たずに
       // ここで即保存する。すぐ閉じられてもマーカーが残り、リセットが
       // 「一度だけ」で終わることを保証する（保存内容は復元済みの育成状態そのまま）
@@ -995,14 +926,8 @@
         springOn: false, springX: 0, springV: 0, springAt: 0,
         springK: 190, springC: 6.2,
       };
-      const pointers = new Map(); // pointerId -> {x, y, w, h}（ピンチは2本、覆い検出のため最大5本まで保持）
-      let gestureHadTwo = false;  // このジェスチャで一度でも2本指以上になったか（全指が離れるまでタップ/撫で扱いを抑止）
-      let gestureHadCover = false; // このジェスチャで「覆い」に入ったか（離したときの「ばあ！」判定用）
-      // こちょこちょ検出：目の周辺での位置サンプル履歴（反転回数・速さ・区間長で判定）
-      let tickleSamples = [];      // {x, y, t}
-      let tickleLastSample = null;
-      // 寄ってくる：このホールドで既に発動したか
-      let snuggleFiredThisHold = false;
+      const pointers = new Map(); // pointerId -> {x, y}（最大2本まで保持）
+      let gestureHadTwo = false;  // このジェスチャで一度でも2本指になったか（全指が離れるまでタップ/撫で扱いを抑止）
 
       function eyeGeom() {
         // 基準は画面の短辺。横向きでは画面の広さに対して目が小さく
@@ -1080,18 +1005,9 @@
             ew *= hs; eh *= hs;
           }
         }
-        // 覆われている間は目が隠れるように縮む（手の向こうに隠れた表現）
-        if (eye.cover > 0.001) { const cs = 1 - eye.cover * 0.96; ew *= cs; eh *= cs; }
-        // 「ばあ！」の弾み：離した直後に大きく開いてバネのように弾む
-        if (S.peekBounceAt && now - S.peekBounceAt < 750) {
-          const pp = (now - S.peekBounceAt) / 750;
-          const peekWobble = Math.sin(pp * Math.PI * 2.2) * (1 - pp) * 0.16 * (reduceMotion ? 0.4 : 1);
-          ew *= 1 + Math.max(0, Math.sin(pp * Math.PI)) * 0.10 + Math.abs(peekWobble) * 0.4;
-          eh *= 1 + Math.sin(pp * Math.PI) * 0.14 * (reduceMotion ? 0.4 : 1);
-        }
         let gapEff = g.gap * (1 - pinchSq * 0.42);
-        let ox = eye.gx * g.ew * 0.55 + S.snuggleOX;
-        let oy = eye.gy * g.eh * 0.22 + eye.bobY + eye.bounce * S.shape.bounce + talkBob + droop * g.eh * 0.045 + S.snuggleOY;
+        let ox = eye.gx * g.ew * 0.55;
+        let oy = eye.gy * g.eh * 0.22 + eye.bobY + eye.bounce * S.shape.bounce + talkBob + droop * g.eh * 0.045;
         /* --- 力み震え（プルプル）：一番締めている状態（潰れ量が最大付近）でのみ、
                潰れ量に比例した小刻みな高周波振動を位置と形の両方に重ねる。
                最大でいちばん震え、最大付近未満では出ない --- */
@@ -1117,15 +1033,8 @@
           ox += Math.sin(now * 0.092) * amp + Math.sin(now * 0.147 + 1.3) * amp * 0.5;
           oy += Math.sin(now * 0.113 + 0.7) * amp * 0.65;
         }
-        // こちょこちょ笑い：小刻みに震える
-        if (eye.tickle > 0.001) {
-          const tamp = g.ew * 0.045 * eye.tickle * (reduceMotion ? 0.35 : 1);
-          ox += Math.sin(now * 0.11) * tamp + Math.sin(now * 0.173 + 1.1) * tamp * 0.5;
-          oy += Math.sin(now * 0.131 + 0.4) * tamp * 0.8;
-        }
         // 嬉しさが上がると、通常の細目から ∩ 型の嬉しい閉じ目へ移行する度合い
-        // こちょこちょ中も ∩∩ になる（波打ちはドット評価側で重ねる）
-        const joyArc = Math.max(Math.pow(Math.max(0, Math.min(1, (S.joy - 0.30) / 0.70)), 1.25), eye.tickle * 0.92);
+        const joyArc = Math.pow(Math.max(0, Math.min(1, (S.joy - 0.30) / 0.70)), 1.25);
         const tiltNow = eye.tilt + (eye.dizzy > 0.001 ? Math.sin(now * 0.0044) * 0.07 * eye.dizzy : 0);
 
         /* --- LEDドットマトリクス描画 ---
@@ -1159,9 +1068,7 @@
               // 撫で方向への傾き：目の中心まわりに回した座標で形を評価する
               const rx0 = x - cxp, ry0 = y - cyp;
               const rx = cxp + rx0 * cosT + ry0 * sinT;
-              let ry = cyp - rx0 * sinT + ry0 * cosT;
-              // こちょこちょ：∩ の中心線が波打つよう、横位置に応じた波を縦に重ねる
-              if (eye.tickle > 0.001) ry += Math.sin((rx - cxp) * 0.14 + now * 0.028 + side * 0.7) * step * 0.85 * eye.tickle;
+              const ry = cyp - rx0 * sinT + ry0 * cosT;
               // 角丸矩形（pill）の符号付き距離：内側が負
               // おっとりの外垂れ：外側へ行くほど中心線が少し下がる（優しい形）
               const droopShift = S.shape.droop * hh * 0.18 * Math.max(0, side * (rx - cxp) / Math.max(1, hw));
@@ -1651,7 +1558,6 @@
           };
           gm(ghost.x, ghost.y, ghost.press);
           if (ghost.two) gm(ghost.x2, ghost.y2, ghost.press2);
-          if (ghost.three) gm(ghost.x3, ghost.y3, ghost.press);
         }
       }
 
@@ -1761,19 +1667,8 @@
         S.lastTouchAt = performance.now();
         onUserTouchStart(); // 実演中に触られたらゴーストは退く（チュートリアルは真似の番へ）
         const p = toLocal(e);
-        if (pointers.size >= 5 && !pointers.has(e.pointerId)) return; // 保持は5本まで（覆い検出用）
-        pointers.set(e.pointerId, { x: p.x, y: p.y, w: e.width || 0, h: e.height || 0 });
-        snuggleFiredThisHold = false;
-        // 覆い候補：3本以上、または1本でも接触面積が大きい（手のひら等）
-        {
-          const bigTouch = pointers.size === 1 && ((e.width || 0) > 90 || (e.height || 0) > 90);
-          if ((pointers.size >= 3 || bigTouch) && S.hatched) {
-            if (!S.coverSince) S.coverSince = performance.now();
-            gestureHadTwo = true;
-            if (pinch.active) { pinch.active = false; pinch.raw = 0; }
-            stroking = false; petLastX = petLastY = null; ptr.longDone = true;
-          }
-        }
+        if (pointers.size >= 2 && !pointers.has(e.pointerId)) return; // 保持は2本まで
+        pointers.set(e.pointerId, { x: p.x, y: p.y });
         if (!S.hatched) {
           // 卵の間：起こす・驚く等の通常反応はせず、コツンと揺れる＋さすり受付だけ
           ptr.down = true; ptr.hover = true;
@@ -1795,16 +1690,6 @@
           if (Math.random() < 0.45) S.yawnPendingAt = performance.now() + 1000 + Math.random() * 900;
         }
         S.justWoke = false;
-        if (pointers.size >= 3) {
-          // 3本以上：覆いの候補。ピンチ／タップ／撫でにはしない（覆いの継続判定はループ側）
-          gestureHadTwo = true; ptr.longDone = true; stroking = false;
-          return;
-        }
-        if (S.coverSince && pointers.size === 1) {
-          // 大きな接触面積（手のひら等）での覆い候補：単指操作として扱わない
-          gestureHadTwo = true; ptr.longDone = true; stroking = false; ptr.down = false;
-          return;
-        }
         if (pointers.size === 2) {
           // 二本指になった：ピンチ開始。単指のタップ/撫で/長押しはこのジェスチャでは無効化
           gestureHadTwo = true;
@@ -1822,8 +1707,7 @@
       stage.addEventListener("pointermove", e => {
         const p = toLocal(e);
         const entry = pointers.get(e.pointerId);
-        if (entry) { entry.x = p.x; entry.y = p.y; if (e.width) entry.w = e.width; if (e.height) entry.h = e.height; }
-        if (S.coverSince || S.coverActive) return; // 覆っている間は撫で／ピンチ等に流さない
+        if (entry) { entry.x = p.x; entry.y = p.y; }
         if (pinch.active) { updatePinchRaw(); return; }
         const nx = p.x, ny = p.y;
         if (ptr.down) ptr.moved += Math.hypot(nx - ptr.x, ny - ptr.y);
@@ -1867,33 +1751,9 @@
           }
           pinch.raw = 0;
         }
-        // 覆い→「ばあ！」：覆い中（coverActive）に全ての指が一斉に離れた瞬間だけ発動する
-        if (S.coverActive || S.coverSince) {
-          if (pointers.size === 0) {
-            const wasCover = S.coverActive;
-            S.coverActive = false; S.coverSince = 0; gestureHadCover = false;
-            gestureHadTwo = false; ptr.down = false; stroking = false; petLastX = petLastY = null;
-            S.snuggleActive = false; tickleSamples = []; tickleLastSample = null;
-            if (wasCover) {
-              const nowP = performance.now();
-              S.peekBounceAt = nowP;
-              S.coverDemoUntil = 0;
-              eye.wideT = 1.38; eye.openT = 1;
-              setTimeout(() => { if (S.expr !== "surprise") eye.wideT = 1; }, 720);
-              SFX.peek();
-              wake(nowP);
-              S.care.play += 1; // ケア傾向：遊び（げんき寄り）
-              addBond(2.2, nowP);
-              S.loneliness = Math.max(0, S.loneliness - 0.05);
-              discover("peek");
-            }
-            return;
-          }
-          return; // まだ指が残っている間は覆いを維持し、他の離し処理には流さない
-        }
         if (gestureHadTwo) {
           // 二本指ジェスチャの離しはタップ等として扱わない。全指が離れたら通常へ戻す
-          if (pointers.size === 0) { gestureHadTwo = false; ptr.down = false; stroking = false; petLastX = petLastY = null; S.snuggleActive = false; }
+          if (pointers.size === 0) { gestureHadTwo = false; ptr.down = false; stroking = false; petLastX = petLastY = null; }
           return;
         }
         if (!ptr.down) return;
@@ -1948,20 +1808,13 @@
           if (S.joy > 0.4 && Math.random() < 0.6) SFX.happy(); // 余韻の小さな音
         }
         ptr.down = false; stroking = false; petLastX = petLastY = null;
-        S.snuggleActive = false; snuggleFiredThisHold = false;
-        tickleSamples = []; tickleLastSample = null;
-        if (S.tickling && performance.now() > S.tickleUntil) S.tickling = false;
         if (e.pointerType !== "mouse") ptr.hover = false;
       }
       stage.addEventListener("pointerup", ptrEnd);
       stage.addEventListener("pointercancel", e => {
         pointers.delete(e.pointerId);
         if (pinch.active && pointers.size < 2) { pinch.active = false; pinch.raw = 0; }
-        if (pointers.size === 0) {
-          gestureHadTwo = false; gestureHadCover = false; ptr.down = false; stroking = false;
-          S.coverActive = false; S.coverSince = 0; S.snuggleActive = false;
-          tickleSamples = []; tickleLastSample = null;
-        }
+        if (pointers.size === 0) { gestureHadTwo = false; ptr.down = false; stroking = false; }
       });
       stage.addEventListener("pointerleave", () => { if (!ptr.down) ptr.hover = false; });
       /* 音のアンロック取りこぼし対策：ポインタ以外のジェスチャ経路でも
@@ -1985,31 +1838,27 @@
          ・発見フラグ：各ジェスチャーをユーザーが実行したら記録（保存）。
            未発見のものだけ、アイドル時にたまに短いお手本ヒントを出す
          ============================================================ */
-      const GESTURES = ["pet", "feed", "pinch", "spin", "dtap", "long", "peek", "tickle", "snuggle"];
+      const GESTURES = ["pet", "feed", "pinch", "spin", "dtap", "long"];
       const TUT_STEPS = ["pet", "feed", "pinch", "tap"];
       const TUT = { active: false, done: false, pendingAt: 0, step: 0, phase: "demo", waitUntil: 0, gapAt: 0, interrupts: 0, demoPet: false };
-      const ghost = { on: false, alpha: 0, x: 0, y: 0, x2: 0, y2: 0, x3: 0, y3: 0, two: false, three: false, press: 0, press2: 0, hold: 0 };
+      const ghost = { on: false, alpha: 0, x: 0, y: 0, x2: 0, y2: 0, two: false, press: 0, press2: 0, hold: 0 };
       let demo = null;          // {kind, mode: "tut"|"hint"|"egg", t0, dur, fired}
       let demoPinchVal = null;  // お手本ピンチ実演中の潰れ量（ループ側の pinch.smooth を上書きする）
-      const DEMO_DUR = { pet: 2500, feed: 2100, pinch: 2700, tap: 1700, spin: 2700, dtap: 1900, long: 2500, eggRub: 2700, peek: 3200, tickle: 2700, snuggle: 3200 };
+      const DEMO_DUR = { pet: 2500, feed: 2100, pinch: 2700, tap: 1700, spin: 2700, dtap: 1900, long: 2500, eggRub: 2700 };
       const sstep = t => { t = Math.max(0, Math.min(1, t)); return t * t * (3 - 2 * t); };
       function discover(name) {
         if (S.disc && !S.disc[name]) { S.disc[name] = true; saveGrowth(); }
       }
       function startDemo(kind, mode) {
         demo = { kind, mode, t0: performance.now(), dur: DEMO_DUR[kind] || 2000, fired: {} };
-        ghost.on = true; ghost.two = (kind === "pinch"); ghost.three = (kind === "peek"); ghost.hold = 0; ghost.press = 0; ghost.press2 = 0;
+        ghost.on = true; ghost.two = (kind === "pinch"); ghost.hold = 0; ghost.press = 0; ghost.press2 = 0;
         if (kind === "eggRub") { eggLastX = eggLastY = null; }
       }
       function endDemo() {
-        const wasPeek = demo && demo.kind === "peek";
-        const wasSnuggle = demo && demo.kind === "snuggle";
         demo = null;
-        ghost.on = false; ghost.alpha = 0; ghost.two = false; ghost.three = false; ghost.hold = 0; ghost.press = 0; ghost.press2 = 0;
+        ghost.on = false; ghost.alpha = 0; ghost.two = false; ghost.hold = 0; ghost.press = 0; ghost.press2 = 0;
         TUT.demoPet = false;
         demoPinchVal = null; // 潰れ量の上書きを外す（残りは通常の戻り／バネに任せる）
-        if (wasPeek) { S.coverActive = false; S.coverSince = 0; S.coverDemoUntil = 0; }
-        if (wasSnuggle) { S.snuggleDemo = null; if (!ptr.down) S.snuggleActive = false; }
       }
       function endTutorial() {
         if (!TUT.active && !TUT.pendingAt) return;
@@ -2166,56 +2015,6 @@
           if (p > 0.28 && p < 0.86) { ghost.press = 1; ghost.hold = (p - 0.28) / 0.58; }
           else { ghost.press = 0; ghost.hold = 0; }
           if (!demo.fired.chat && p >= 0.86) { demo.fired.chat = true; SFX.chatter(8); squintPulseUntil = now + 500; wake(now); }
-        } else if (kind === "peek") {
-          // 手を覆って「ばあ」：3本ゴーストが上から降りて目を覆い（目が隠れる）、一斉に退いて「ばあ！」
-          const coverY = g.cy - g.eh * 0.15;
-          if (p < 0.30) { // 3本が画面の上寄りから覆う位置へ寄ってくる
-            const mi = sstep(p / 0.30);
-            ghost.x = g.cx - g.ew * 1.1; ghost.y = (g.cy - g.eh * 1.6) + (coverY - (g.cy - g.eh * 1.6)) * mi;
-            ghost.x2 = g.cx + g.ew * 1.1; ghost.y2 = ghost.y + g.eh * 0.18;
-            ghost.x3 = g.cx; ghost.y3 = ghost.y - g.eh * 0.22;
-            ghost.press = ghost.press2 = mi;
-            S.coverActive = false;
-          } else if (p < 0.68) { // 覆っている間：目は隠れ、こもった音
-            ghost.x = g.cx - g.ew * 1.1; ghost.y = coverY;
-            ghost.x2 = g.cx + g.ew * 1.1; ghost.y2 = coverY + g.eh * 0.18;
-            ghost.x3 = g.cx; ghost.y3 = coverY - g.eh * 0.22;
-            ghost.press = ghost.press2 = 1;
-            if (!demo.fired.cov) { demo.fired.cov = true; S.coverSince = now - 500; S.coverActive = true; S.coverDemoUntil = now + 1400; }
-            SFX.coverMuffle();
-          } else { // 一斉に退く → 「ばあ！」
-            if (!demo.fired.peek) {
-              demo.fired.peek = true;
-              S.coverActive = false; S.coverSince = 0; S.coverDemoUntil = 0;
-              S.peekBounceAt = now; eye.wideT = 1.38;
-              setTimeout(() => { if (S.expr !== "surprise") eye.wideT = 1; }, 720);
-              SFX.peek(); wake(now);
-            }
-            const mi = sstep((p - 0.68) / 0.22);
-            ghost.x = g.cx - g.ew * 1.1 - mi * g.ew * 1.6; ghost.y = coverY - mi * g.eh * 0.9;
-            ghost.x2 = g.cx + g.ew * 1.1 + mi * g.ew * 1.6; ghost.y2 = coverY - mi * g.eh * 0.7;
-            ghost.x3 = g.cx; ghost.y3 = coverY - g.eh * 0.22 - mi * g.eh * 1.3;
-            ghost.press = ghost.press2 = 1 - mi;
-          }
-        } else if (kind === "tickle") {
-          // こちょこちょ：目の前で小刻みにジグザグ往復 → 笑い出す
-          const ph = Math.max(0, Math.min(1, (p - 0.10) / 0.78));
-          ghost.x = g.cx + Math.sin(ph * Math.PI * 7) * g.ew * 0.85;
-          ghost.y = g.cy + Math.cos(ph * Math.PI * 7) * g.eh * 0.10;
-          ghost.press = (p > 0.10 && p < 0.90) ? 1 : 0;
-          if (ghost.press) { S.tickleUntil = now + 500; if (p > 0.35) SFX.tickle(); wake(now); }
-        } else if (kind === "snuggle") {
-          // 指に寄ってくる：ゴーストが目の横にそっと置かれて静止 → 目がゆっくり寄ってくる
-          const tx = g.cx + g.gap + g.ew * 2.15, ty = g.cy + g.eh * 0.42;
-          const mi = sstep(p / 0.22);
-          ghost.x = g.cx + (tx - g.cx) * mi;
-          ghost.y = g.cy - g.eh * 0.9 + (ty - (g.cy - g.eh * 0.9)) * mi;
-          ghost.press = p > 0.22 ? 1 : 0;
-          if (p > 0.22 && p < 0.92) {
-            ghost.hold = Math.max(0, Math.min(1, (p - 0.22) / 0.55)); // 輪の広がりで「じっと待つ」を示す
-            S.snuggleDemo = { x: tx, y: ty, until: now + 260 };
-            if (!demo.fired.snug && p >= 0.55) { demo.fired.snug = true; SFX.snuggle(); wake(now); if (S.blinkStart < 0) { S.blinkStart = now; S.blinkDur = 560; } }
-          } else ghost.hold = 0;
         } else if (kind === "eggRub") {
           // 卵をさする：卵の上を往復する（孵化ゲージも実際に少し進む）
           const eg = eggGeom();
@@ -2348,136 +2147,6 @@
         } else if (pinch.smooth !== 0) {
           pinch.smooth += (0 - pinch.smooth) * lerpK(dt, 10); // 少しだけ挟んで離した時は静かに戻る
           if (Math.abs(pinch.smooth) < 0.004) pinch.smooth = 0;
-        }
-
-        /* --- 覆い（ばあ）の継続判定：3本以上（または大きな接触）が約0.4秒続いたら隠れる ---
-           単なる3本タップやピンチ移行の途中では発動しないよう、継続時間と本数を両方見る。
-           お手本実演中は updateGhost 側が coverActive を直接立てるので、ここは実タッチ専用 */
-        if (!demo) {
-          if (S.coverSince && !S.coverActive) {
-            let stillCovering = pointers.size >= 3;
-            if (!stillCovering && pointers.size === 1) {
-              const only = [...pointers.values()][0];
-              if (only && ((only.w || 0) > 90 || (only.h || 0) > 90)) stillCovering = true;
-            }
-            if (!stillCovering) { S.coverSince = 0; if (pointers.size === 0) gestureHadCover = false; }
-            else if (now - S.coverSince >= 400) {
-              S.coverActive = true; gestureHadCover = true;
-              wake(now);
-              SFX.coverMuffle();
-            }
-          }
-          if (S.coverActive) SFX.coverMuffle(); // 覆われている間はこもった小さな音（間引き済み）
-        }
-        eye.coverT = S.coverActive ? 1 : 0;
-
-        /* --- 指に寄ってくる：単指・目以外・ほぼ静止で約2.5秒 ---
-           目の長押し（会話モード）とは場所で分ける：開始位置が目ゾーン内なら対象外。
-           撫で（動き）・タップ（短時間）・ピンチ／覆い（複数指）では静止条件を満たさない */
-        {
-          let snugTarget = null;
-          if (S.snuggleDemo && now < S.snuggleDemo.until) {
-            snugTarget = { x: S.snuggleDemo.x, y: S.snuggleDemo.y };
-            S.snuggleActive = true;
-          } else if (!gestureHadTwo && !pinch.active && !S.coverActive && ptr.down && pointers.size === 1 &&
-                     !inEyeZone(ptr.downX, ptr.downY, 1.1) && now - ptr.downAt >= 2500 &&
-                     Math.hypot(ptr.x - ptr.downX, ptr.y - ptr.downY) < 24 && ptr.moved < 160) {
-            snugTarget = { x: ptr.x, y: ptr.y };
-            if (!snuggleFiredThisHold) {
-              snuggleFiredThisHold = true; S.snuggleActive = true;
-              wake(now);
-              SFX.snuggle();
-              if (S.blinkStart < 0 && !S.sleeping) { S.blinkStart = now; S.blinkDur = 620; S.blinkAt = now + 3200; } // 近くで穏やかな瞬き
-              S.care.pet += 0.7; S.care.feed += 0.3; // 穏やかな接触：あまえんぼう＋おっとり寄り
-              addBond(1.6, now);
-              S.loneliness = Math.max(0, S.loneliness - 0.05);
-              discover("snuggle");
-              if (now - S.lastSaveAt > 5000) saveGrowth();
-            } else S.snuggleActive = true;
-          } else if (!ptr.down && !S.snuggleDemo) {
-            S.snuggleActive = false;
-          }
-          if (snugTarget && S.snuggleActive) {
-            const gg2 = eyeGeom();
-            let dxS = snugTarget.x - gg2.cx, dyS = snugTarget.y - gg2.cy;
-            const maxMove = Math.min(W, H) * 0.20; // 移動量の上限：目の元の場所から離れすぎない
-            const lenS = Math.hypot(dxS, dyS) || 1;
-            const want = Math.min(lenS * 0.42, maxMove);
-            S.snuggleTX = (dxS / lenS) * want;
-            S.snuggleTY = (dyS / lenS) * want * 0.8;
-            // 視線も指へ（既存の hover 追従と同方向だが、寄っている間は確実に指を見る）
-            eye.gxT = Math.max(-1, Math.min(1, (snugTarget.x / W - 0.5) * 2.2));
-            eye.gyT = Math.max(-1, Math.min(1, (snugTarget.y / H - 0.5) * 2.2));
-          } else {
-            S.snuggleTX = 0; S.snuggleTY = 0;
-          }
-        }
-
-        /* --- こちょこちょ検出：目の周辺で速い小刻みジグザグ往復を約0.8秒 ---
-           位置サンプル（4px以上動いた点だけ）から方向反転を数える。反転が
-           4回以上、各区間が短く（6〜65px）速く（平均間隔<240ms）続いたら笑う。
-           ゆっくりしたこすり（目こすりの細目）やグルグル（大きな円運動・
-           区間が長い）では条件を満たさず誤発火しない */
-        {
-          const tickleZone = !gestureHadTwo && !pinch.active && !S.coverActive && ptr.down && inEyeZone(ptr.x, ptr.y, 1.05) && now >= S.dizzyUntil;
-          if (tickleZone) {
-            if (!tickleLastSample || Math.hypot(ptr.x - tickleLastSample.x, ptr.y - tickleLastSample.y) > 4) {
-              tickleSamples.push({ x: ptr.x, y: ptr.y, t: now });
-              tickleLastSample = tickleSamples[tickleSamples.length - 1];
-            }
-            while (tickleSamples.length && now - tickleSamples[0].t > 950) tickleSamples.shift();
-            if (tickleSamples.length >= 6) {
-              // 区間ごとの主方向（x優位かy優位かは区間ごとに決める）の符号反転を数える
-              let reversals = 0, segLens = [], lastSign = 0, lastRevT = tickleSamples[0].t, px = tickleSamples[0].x, py = tickleSamples[0].y, revTimes = [];
-              for (let i = 1; i < tickleSamples.length; i++) {
-                const s = tickleSamples[i];
-                const dxs = s.x - px, dys = s.y - py;
-                const useX = Math.abs(dxs) >= Math.abs(dys);
-                const val = useX ? dxs : dys;
-                if (Math.abs(val) < 3) continue;
-                const sign = val > 0 ? 1 : -1;
-                if (lastSign !== 0 && sign !== lastSign) {
-                  const segLen = Math.hypot(s.x - (revTimes.length ? tickleSamples[0].x : px), 0); // 参考値（下で実区間長を別途測る）
-                  reversals++; revTimes.push(s.t);
-                  // 実区間長：前回反転点から今回反転点までの距離
-                  segLens.push(Math.hypot(s.x - px, s.y - py) + 8);
-                  px = s.x; py = s.y;
-                }
-                if (lastSign === 0) { px = tickleSamples[0].x; py = tickleSamples[0].y; }
-                lastSign = sign;
-              }
-              // 区間長の実測：反転点どうしの距離が短いこと（大きな往復や円運動を除外）
-              let segOk = true;
-              if (revTimes.length >= 2) {
-                // サンプル全体の移動範囲が目の周辺に収まっていることも条件にする
-                let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
-                for (const s of tickleSamples) { minX = Math.min(minX, s.x); maxX = Math.max(maxX, s.x); minY = Math.min(minY, s.y); maxY = Math.max(maxY, s.y); }
-                const span = Math.max(maxX - minX, maxY - minY);
-                const gg3 = eyeGeom();
-                if (span > gg3.ew * 2.6) segOk = false; // 大きく動き回る操作（グルグル等）は笑いにしない
-              }
-              const spanT = tickleSamples[tickleSamples.length - 1].t - tickleSamples[0].t;
-              const avgRev = reversals > 0 ? spanT / (reversals + 1) : 9999;
-              if (segOk && reversals >= 4 && spanT >= 550 && avgRev < 240) {
-                const wasTickling = S.tickling;
-                S.tickleUntil = now + 950; // こすり続けている間は延び続ける。やめると約0.95秒の余韻で止まる
-                if (!wasTickling) {
-                  S.tickling = true;
-                  wake(now);
-                  S.care.play += 1; // ケア傾向：遊び（げんき寄り）
-                  addBond(1.8, now);
-                  S.loneliness = Math.max(0, S.loneliness - 0.04);
-                  discover("tickle");
-                }
-                SFX.tickle();
-              }
-            }
-          } else {
-            if (!demo || demo.kind !== "tickle") { tickleSamples = []; tickleLastSample = null; }
-            if (S.tickling && now > S.tickleUntil) S.tickling = false;
-          }
-          if (demo && demo.kind === "tickle" && now < S.tickleUntil) SFX.tickle();
-          eye.tickleT = now < S.tickleUntil ? 1 : 0;
         }
 
         /* --- 長押し（目のあたり）で会話モード切替 --- */
@@ -2714,13 +2383,6 @@
         eye.ouch += (eye.ouchT - eye.ouch) * lerpK(dt, 16);
         eye.dizzy += (eye.dizzyT - eye.dizzy) * lerpK(dt, 5);
         eye.droop += (eye.droopT - eye.droop) * lerpK(dt, 2.2);
-        eye.tickle += (eye.tickleT - eye.tickle) * lerpK(dt, 10);
-        eye.cover += (eye.coverT - eye.cover) * lerpK(dt, 11);
-        // 寄ってくるオフセット：近づくときも戻るときもゆっくり（戻りは少しだけ速くしない）
-        S.snuggleOX += (S.snuggleTX - S.snuggleOX) * lerpK(dt, 2.4);
-        S.snuggleOY += (S.snuggleTY - S.snuggleOY) * lerpK(dt, 2.4);
-        if (Math.abs(S.snuggleOX) < 0.05 && S.snuggleTX === 0) S.snuggleOX = 0;
-        if (Math.abs(S.snuggleOY) < 0.05 && S.snuggleTY === 0) S.snuggleOY = 0;
         eye.bobY = reduceMotion ? 0 : Math.sin(now * 0.0016) * Math.min(W, H) * 0.006 * (1 - S.drowsy * 0.5) * (1 + 0.7 * PERS.genki); // げんきな子は呼吸の上下も弾む
 
         /* --- 会話モードの独り言フレーズ（たまに・音だけ） --- */
